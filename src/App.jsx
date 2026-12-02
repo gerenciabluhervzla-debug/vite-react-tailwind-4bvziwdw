@@ -489,7 +489,7 @@ export default function App() {
     // NUEVO: Consignaciones
     const showConsignaciones = [ROLES.ADMIN, ROLES.ADMINISTRACION, ROLES.VENTAS, ROLES.AUDITORIA].includes(r);
 
-    const showReportes = [ROLES.ADMIN, ROLES.ADMINISTRACION, ROLES.AUDITORIA, ROLES.DESPACHO].includes(r);
+    const showReportes = [ROLES.ADMIN, ROLES.ADMINISTRACION, ROLES.AUDITORIA, ROLES.DESPACHO, ROLES.VENTAS].includes(r);
     const showInventario = [ROLES.ADMIN, ROLES.ADMINISTRACION, ROLES.VENTAS, ROLES.AUDITORIA, ROLES.DESPACHO].includes(r);
     const showUsuarios = [ROLES.ADMIN].includes(r);
     const showLogs = [ROLES.ADMIN, ROLES.AUDITORIA].includes(r);
