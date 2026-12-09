@@ -1,13 +1,37 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { DollarSign, Archive, Sparkles, CalendarDays, Gift, Store, Percent, TrendingUp, FileOutput, Users, Truck, Wallet, ArrowDownCircle, ShoppingBag, Briefcase, Activity, AlertCircle } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { DollarSign, Archive, Sparkles, CalendarDays, Gift, Store, Percent, TrendingUp, FileOutput, Users, Truck, Wallet, ArrowDownCircle, ShoppingBag, Briefcase, Activity, AlertCircle, History, Loader2, CheckCircle, X } from 'lucide-react';
 import { ROLES, BRAND_LOGO } from '../config/constants';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { collection, onSnapshot, getDocs, query, where, orderBy, limit, startAfter } from 'firebase/firestore';
 import { db, appId } from '../config/firebase';
+import {
+  MESES_ES,
+  getFechaCaracas,
+  filtrarPedidosPorMes,
+  calcularIngresosConsignacionesPorMes,
+  getRangoTimestampsMes,
+  calcularMetricasReporte,
+  calcularVentasPorAsesora,
+  generarHtmlReportePdf
+} from '../utils/reportePdf';
 
 export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
   const [rangoRango, setRangoRango] = useState('hoy');
   const [asesoraFiltro, setAsesoraFiltro] = useState('todas');
   const [abonosCaja, setAbonosCaja] = useState([]);
+
+  // Estado para descarga de PDF histórico por mes (bajo demanda)
+  const [mostrarArchivoMensual, setMostrarArchivoMensual] = useState(false);
+  const defaultMesAnterior = useMemo(() => {
+    const hoy = getFechaCaracas();
+    const dPrev = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
+    return { mes: dPrev.getMonth(), anio: dPrev.getFullYear() };
+  }, []);
+  const [mesArchivo, setMesArchivo] = useState(defaultMesAnterior.mes);
+  const [anioArchivo, setAnioArchivo] = useState(defaultMesAnterior.anio);
+  const [descargandoMes, setDescargandoMes] = useState(false);
+  const [estadoArchivo, setEstadoArchivo] = useState(null); // { tipo: 'ok' | 'vacio' | 'error', texto: string }
+  const cacheMesesRef = useRef(new Map());
+  const [cacheVersion, setCacheVersion] = useState(0);
   
   const getLocalToday = () => {
     const d = new Date(new Date().toLocaleString("en-US", {timeZone: "America/Caracas"}));
@@ -234,178 +258,15 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
     return 1;
   }, [rangoRango, fechaInicio, fechaFin, validados]);
 
-  const metricas = useMemo(() => {
-    let ventasVES = 0; let ventasZelle = 0; let mlUSD = 0; let mlVES = 0; let regalosUSD = 0; let descuentosUSD = 0;
-    let totalBrutoGeneralUsd = 0; let totalCobroEnviosUsd = 0; let totalAbonosPurosUsd = 0;
-    
-    let ventasEnviosUsd = 0; let ventasDeliveryUsd = 0; let ventasTiendaUsd = 0;
+  const metricas = useMemo(
+    () => calcularMetricasReporte(pedidosFiltrados, catalogo),
+    [pedidosFiltrados, catalogo]
+  );
 
-    let totalDeliveryCobroUsd = 0;
-    let totalEnviosNacionalesCobroUsd = 0;
-
-    let totalEfectivoTienda = 0; 
-    let totalEfectivoBs = 0;
-    let totalPuntoTiendaBs = 0; 
-    let totalTarjetaCreditoBs = 0;
-    let totalVueltosDados = 0; 
-    let totalVueltosBs = 0; 
-    
-    let totalPuntosTDCUsd = 0;
-    let transfPagoMovilBs = 0;
-    let transfPagoMovilUsd = 0;
-
-    pedidosFiltrados.forEach(p => {
-      let valorVentaUsd = 0;
-      if (p.carritoObj) {
-        Object.entries(p.carritoObj).forEach(([key, qty]) => {
-          if (p.preciosPersonalizados?.[key]) {
-             valorVentaUsd += (parseFloat(p.preciosPersonalizados[key]) * qty);
-          } else {
-             const [n, pr] = key.split('|');
-             catalogo.forEach(cat => cat.productos.forEach(prod => {
-               if (prod.nombre === n) {
-                 const idx = prod.presentaciones.indexOf(pr);
-                 if (idx >= 0 && prod.precios) { valorVentaUsd += (prod.precios[idx] * qty); }
-               }
-             }));
-          }
-        });
-      }
-
-      let valorObsequiosUsd = 0;
-      if (p.carritoObsequiosObj) {
-        Object.entries(p.carritoObsequiosObj).forEach(([key, qty]) => {
-          const [n, pr] = key.split('|');
-          catalogo.forEach(cat => cat.productos.forEach(prod => {
-            if (prod.nombre === n) {
-              const idx = prod.presentaciones.indexOf(pr);
-              if (idx >= 0 && prod.precios) { valorObsequiosUsd += (prod.precios[idx] * qty); }
-            }
-          }));
-        });
-      }
-
-      const creditoRegalo = parseFloat(p.montoCreditoRegaloUsd) || 0;
-
-      if (p.esRegalo) {
-        regalosUSD += valorVentaUsd + valorObsequiosUsd;
-      } else {
-        const mUsd = p.montoUsd || 0;
-        const costoEnvio = parseFloat(p.costoEnvio) || 0;
-        
-        regalosUSD += valorObsequiosUsd + creditoRegalo;
-        
-        if (p.tipoDespacho === 'Delivery') {
-          ventasDeliveryUsd += mUsd;
-          totalDeliveryCobroUsd += costoEnvio;
-        } else if (p.tipoDespacho === 'Tienda' || p.tipoDespacho === 'Entrega en tienda') {
-          ventasTiendaUsd += mUsd;
-        } else {
-          ventasEnviosUsd += mUsd;
-          totalEnviosNacionalesCobroUsd += costoEnvio;
-        }
-
-        if (p.tipoDespacho === 'Tienda' || p.tipoDespacho === 'Entrega en tienda' || p.tipoDespacho === 'Delivery') {
-           totalEfectivoTienda += (p.montoEfectivoUsd || 0);
-           totalEfectivoBs += (p.montoEfectivoBs || 0);
-           totalPuntoTiendaBs += (p.montoPuntoVentaBs || 0);
-           totalTarjetaCreditoBs += (p.montoTarjetaCreditoBs || 0);
-           totalVueltosDados += (p.vueltoUsd || 0);
-           totalVueltosBs += (p.vueltoBs || 0);
-        }
-
-        totalBrutoGeneralUsd += mUsd;
-        totalCobroEnviosUsd += costoEnvio;
-        if (p.esAbono) totalAbonosPurosUsd += mUsd;
-
-        if (p.moneda === 'ZELLE') {
-           ventasZelle += mUsd;
-        } else {
-           ventasVES += (p.montoVes || 0);
-        }
-
-        if (p.esMercadoLibre) { mlUSD += mUsd; mlVES += (p.montoVes || 0); }
-
-        const diferenciaReal = (valorVentaUsd + costoEnvio) - (mUsd + creditoRegalo);
-        if (diferenciaReal > 0 && !p.esAbono) descuentosUSD += diferenciaReal;
-
-        const efeBs = p.montoEfectivoBs || 0;
-        const ptoBs = p.montoPuntoVentaBs || 0;
-        const tdcBs = p.montoTarjetaCreditoBs || 0;
-        const efeUsd = p.montoEfectivoUsd || 0;
-        const bsTotal = p.montoVes || 0;
-        const usdTotal = p.montoUsd || 0;
-        const tasa = parseFloat(p.tasa || p.tasaCambio || 0);
-
-        if (tasa > 0) {
-            totalPuntosTDCUsd += (ptoBs + tdcBs) / tasa;
-        }
-
-        transfPagoMovilBs += (bsTotal - efeBs - ptoBs - tdcBs);
-
-        let usdAExcluir = efeUsd;
-        if (p.moneda === 'ZELLE') {
-            usdAExcluir += usdTotal;
-        }
-        if (tasa > 0) {
-            usdAExcluir += (efeBs + ptoBs + tdcBs) / tasa;
-        }
-        transfPagoMovilUsd += Math.max(0, usdTotal - usdAExcluir);
-      }
-    });
-
-    // Para "Ventas Netas" excluimos los envíos y los abonos financieros
-    const totalNetoProductosUsd = totalBrutoGeneralUsd - totalCobroEnviosUsd - totalAbonosPurosUsd;
-
-    return { 
-       ventasVES, ventasZelle, mlUSD, mlVES, regalosUSD, descuentosUSD, 
-       totalBrutoGeneralUsd, totalCobroEnviosUsd, totalNetoProductosUsd,
-       totalEfectivoTienda, totalEfectivoBs, totalPuntoTiendaBs, totalTarjetaCreditoBs, totalVueltosDados, totalVueltosBs,
-       ventasEnviosUsd, ventasDeliveryUsd, ventasTiendaUsd,
-       totalPuntosTDCUsd, transfPagoMovilBs, transfPagoMovilUsd,
-       totalDeliveryCobroUsd, totalEnviosNacionalesCobroUsd
-    };
-  }, [pedidosFiltrados, catalogo]);
-
-  const ventasPorAsesora = useMemo(() => {
-      const map = {};
-      pedidosFiltrados.forEach(p => {
-         if(p.esRegalo) return; 
-         const as = p.asesora || 'Sin Asignar';
-         if (!map[as]) map[as] = { nombre: as, totalUsd: 0, totalVes: 0, totalZelle: 0, enviosUsd: 0, enviosVes: 0, clientes: [] };
-         
-         const costoEnvio = parseFloat(p.costoEnvio) || 0;
-         const tasa = parseFloat(p.tasa || p.tasaCambio || 0);
-         const costoEnvioBs = p.montoUsd > 0 ? (costoEnvio * (p.montoVes / p.montoUsd)) : (tasa > 0 ? costoEnvio * tasa : 0);
-
-         if (p.moneda === 'ZELLE') {
-             map[as].totalZelle += (p.montoUsd || 0);
-         } else {
-             map[as].totalUsd += (p.montoUsd || 0);
-             map[as].totalVes += (p.montoVes || 0);
-             map[as].enviosUsd += costoEnvio;
-             map[as].enviosVes += costoEnvioBs;
-         }
-         
-         map[as].clientes.push({
-             nombre: p.clienteNombre,
-             telefono: p.clienteTelefono,
-             montoUsd: p.montoUsd || 0,
-             montoVes: p.montoVes || 0,
-             moneda: p.moneda,
-             origen: p.esAbono ? 'ABONO A DEUDA' : (p.origenPedido || 'Sin Origen'),
-             costoEnvio: costoEnvio,
-             tipoDespacho: p.tipoDespacho || 'Nacional',
-             creditoRegalo: parseFloat(p.montoCreditoRegaloUsd) || 0,
-             fechaPedido: p.esAbono ? (p.fechaValidacion || p.fechaDespacho) : (p.fechaDespacho || 'Sin Fecha')
-         });
-      });
-
-      const ordenado = Object.values(map).sort((a,b) => (b.totalUsd + b.totalZelle) - (a.totalUsd + a.totalZelle));
-      ordenado.forEach(as => as.clientes.reverse());
-      
-      return ordenado;
-  }, [pedidosFiltrados]);
+  const ventasPorAsesora = useMemo(
+    () => calcularVentasPorAsesora(pedidosFiltrados),
+    [pedidosFiltrados]
+  );
 
   const listadoAsesorasUnicas = useMemo(() => {
     const names = pedidosFiltrados.map(p => p.asesora || 'Sin Asignar');
@@ -503,386 +364,202 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
 
   const imprimirPDFVentas = () => {
     const printWindow = window.open('', '_blank');
-    if(!printWindow) return alert("Por favor permite las ventanas emergentes (Pop-ups) para generar el PDF.");
+    if (!printWindow) return alert("Por favor permite las ventanas emergentes (Pop-ups) para generar el PDF.");
 
     let periodoEtiqueta = '';
-    const d = new Date(new Date().toLocaleString("en-US", {timeZone: "America/Caracas"}));
-    const meses = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-    
+    const d = getFechaCaracas();
+
     if (rangoRango === 'hoy') {
-       periodoEtiqueta = `Hoy (${d.toLocaleDateString('es-VE')})`;
+      periodoEtiqueta = `Hoy (${d.toLocaleDateString('es-VE')})`;
     } else if (rangoRango === 'mes') {
-       periodoEtiqueta = `Mes de ${meses[d.getMonth()]} ${d.getFullYear()}`;
+      periodoEtiqueta = `Mes de ${MESES_ES[d.getMonth()]} ${d.getFullYear()}`;
     } else if (rangoRango === 'año') {
-       periodoEtiqueta = `Año ${d.getFullYear()}`;
+      periodoEtiqueta = `Año ${d.getFullYear()}`;
     } else if (rangoRango === 'todo') {
-       periodoEtiqueta = `Histórico Completo`;
+      periodoEtiqueta = `Histórico Completo`;
     } else if (rangoRango === 'custom') {
-       periodoEtiqueta = `Del ${fechaInicio.split('-').reverse().join('/')} al ${fechaFin.split('-').reverse().join('/')}`;
+      periodoEtiqueta = `Del ${fechaInicio.split('-').reverse().join('/')} al ${fechaFin.split('-').reverse().join('/')}`;
     }
 
-    const productosDetallados = {};
-    pedidosFiltrados.forEach(p => {
-       if (p.esRegalo || p.esAbono) return; // Abonos no entran en detalle de productos físicos
-       
-       const descuentoAsesora = p.descuentoPorcentaje || 0;
-       const descuentoGlobal = p.descuentoGlobalAplicado || 0;
-       const descuentoRealAplicado = Math.max(descuentoAsesora, descuentoGlobal); 
-
-       const procesarParaPDF = (carrito, esObsequio) => {
-          if (!carrito) return;
-          Object.entries(carrito).forEach(([key, qty]) => {
-             const keyPdf = esObsequio ? `${key} (OBSEQUIO)` : key;
-             
-             if (!productosDetallados[keyPdf]) {
-                productosDetallados[keyPdf] = { 
-                   nombre: keyPdf.replace('|', ' - '), 
-                   unidadesEnvios: 0, 
-                   unidadesRecepcion: 0, 
-                   valorRealUsd: 0 
-                };
-             }
-             
-             if (p.tipoDespacho === 'Delivery' || p.tipoDespacho === 'Tienda' || p.tipoDespacho === 'Entrega en tienda') {
-                productosDetallados[keyPdf].unidadesRecepcion += qty;
-             } else {
-                productosDetallados[keyPdf].unidadesEnvios += qty;
-             }
-             
-             if (!esObsequio) {
-                 let precioConDescuento = 0;
-                 if (p.preciosPersonalizados?.[key]) {
-                    precioConDescuento = parseFloat(p.preciosPersonalizados[key]);
-                 } else {
-                    const [n, pr] = key.split('|');
-                    let precioUnitarioCata = 0;
-                    catalogo.forEach(c => c.productos.forEach(prod => {
-                       if (prod.nombre === n) {
-                          const idx = prod.presentaciones.indexOf(pr);
-                          if (idx >= 0) precioUnitarioCata = prod.precios[idx] || 0;
-                       }
-                    }));
-                    precioConDescuento = precioUnitarioCata;
-                    if (descuentoRealAplicado > 0) {
-                        precioConDescuento = precioUnitarioCata - (precioUnitarioCata * (descuentoRealAplicado / 100));
-                    }
-                 }
-                 productosDetallados[keyPdf].valorRealUsd += (precioConDescuento * qty);
-             }
-          });
-       };
-
-       procesarParaPDF(p.carritoObj, false);
-       procesarParaPDF(p.carritoObsequiosObj, true);
+    const html = generarHtmlReportePdf({
+      periodoEtiqueta,
+      pedidosFiltrados,
+      metricas,
+      ventasPorAsesora,
+      totalIngresosConsignacionesUsd,
+      consignacionesPendientes,
+      catalogo,
+      brandLogo: BRAND_LOGO,
+      esArchivoHistorico: false
     });
-
-    const listaProductosPDF = Object.values(productosDetallados).sort((a, b) => (b.unidadesEnvios + b.unidadesRecepcion) - (a.unidadesEnvios + a.unidadesRecepcion));
-
-    const pedidosEnviosNacionales = pedidosFiltrados.filter(p => p.tipoDespacho !== 'Delivery' && p.tipoDespacho !== 'Tienda' && p.tipoDespacho !== 'Entrega en tienda');
-    const pedidosEntregasTienda = pedidosFiltrados.filter(p => p.tipoDespacho === 'Tienda' || p.tipoDespacho === 'Entrega en tienda');
-    const pedidosDelivery = pedidosFiltrados.filter(p => p.tipoDespacho === 'Delivery');
-
-    const cajaFisicaUsd = metricas.totalEfectivoTienda - metricas.totalVueltosDados;
-    const cajaFisicaBs = metricas.totalEfectivoBs; 
-    const totalPuntosTDC = metricas.totalPuntoTiendaBs + metricas.totalTarjetaCreditoBs;
-
-    let html = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Reporte de Ventas Bluher Sys</title>
-        <style>
-          @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
-          body { font-family: 'Inter', sans-serif; padding: 40px; color: #1e293b; max-width: 900px; margin: 0 auto; }
-          .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #0ea5e9; padding-bottom: 20px; margin-bottom: 30px; }
-          .logo { height: 60px; object-fit: contain; }
-          h1 { color: #0f172a; font-weight: 900; margin: 0; font-size: 24px; text-transform: uppercase; }
-          
-          .dashboard-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 15px; }
-          .dashboard-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 15px; }
-          .card { border-radius: 16px; padding: 18px; box-sizing: border-box; position: relative; overflow: hidden; }
-          .card-shadow { box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); }
-          .card-border { border: 1px solid #e2e8f0; background: #ffffff; }
-          
-          .bg-dark { background: #0f172a; color: white; border-bottom: 4px solid #020617; }
-          .bg-orange { background: #ea580c; color: white; border-bottom: 4px solid #9a3412; }
-          .bg-emerald { background: #059669; color: white; border-bottom: 4px solid #065f46; }
-          .bg-blue-consign { background: #0284c7; color: white; border-bottom: 4px solid #0369a1; }
-          
-          .bg-light-green { background: #ecfdf5; color: #064e3b; border-bottom: 4px solid #6ee7b7; }
-          .bg-light-cyan { background: #f0fdfa; color: #134e4a; border-bottom: 4px solid #5eead4; }
-          .bg-light-indigo { background: #eef2ff; color: #312e81; border-bottom: 4px solid #a5b4fc; }
-          
-          .bg-purple { background: #6b21a8; color: white; border-bottom: 4px solid #3b0764; }
-          .bg-light-slate { background: #f8fafc; color: #0f172a; border-bottom: 4px solid #cbd5e1; }
-          
-          .kpi-title { font-size: 10px; text-transform: uppercase; font-weight: 900; letter-spacing: 0.5px; margin-bottom: 6px; }
-          .kpi-value { font-size: 24px; font-weight: 900; margin: 0; }
-          .kpi-sub { font-size: 10px; font-weight: 700; margin-top: 8px; opacity: 0.8; line-height: 1.4; }
-          
-          .flex-row { display: flex; align-items: center; gap: 12px; }
-          .icon-box { width: 40px; height: 40px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-          .icon-orange { background: #ffedd5; color: #ea580c; }
-          .icon-blue { background: #e0f2fe; color: #0284c7; }
-          .icon-indigo { background: #e0e7ff; color: #4f46e5; }
-          
-          h2 { font-size: 14px; font-weight: 900; border-left: 4px solid #0ea5e9; padding-left: 8px; margin-top: 40px; color: #0f172a; text-transform: uppercase; }
-          table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 11px; }
-          th, td { border-bottom: 1px solid #e2e8f0; padding: 12px 8px; text-align: left; vertical-align: top; }
-          th { background-color: #f1f5f9; color: #475569; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; }
-          .products-list { color: #475569; line-height: 1.5; }
-          .zelle-tag { background: #f3e8ff; color: #6b21a8; font-weight: bold; padding: 2px 6px; border-radius: 4px; font-size: 9px; }
-          .envio-tag { background: #fff7ed; color: #c2410c; font-weight: bold; padding: 2px 6px; border-radius: 4px; font-size: 9px; display: inline-block; margin-top: 4px; border: 1px solid #ffedd5; }
-          .credito-tag { background: #fce7f3; color: #be185d; font-weight: bold; padding: 2px 6px; border-radius: 4px; font-size: 9px; display: inline-block; margin-top: 4px; border: 1px solid #fbcfe8; }
-          
-          @media print { body { padding: 0; } .no-print { display: none; } }
-        </style>
-      </head>
-      <body>
-        <div class="no-print" style="margin-bottom: 20px; background: #fffbeb; color: #b45309; padding: 15px; border-radius: 8px; border: 1px solid #fde68a; font-weight: bold; text-align: center;">
-           Elige "Guardar como PDF" (Save as PDF) en el menú de impresión que acaba de aparecer.
-        </div>
-
-        <div class="header">
-          <div>
-            <h1>Reporte de Ventas y Abonos</h1>
-            <p style="color: #64748b; margin-top: 5px; font-size: 14px; font-weight: bold;">Periodo: ${periodoEtiqueta}</p>
-          </div>
-          <img src="${BRAND_LOGO}" class="logo" alt="Bluher Logo"/>
-        </div>
-
-        <div class="dashboard-grid">
-           <div class="card bg-dark card-shadow">
-              <div class="kpi-title" style="color: #94a3b8;">Total General Bruto ($)</div>
-              <div class="kpi-value">$${metricas.totalBrutoGeneralUsd.toFixed(2)}</div>
-           </div>
-           <div class="card bg-orange card-shadow">
-              <div class="kpi-title" style="color: #fed7aa;">Recaudado Envíos/Delivery ($)</div>
-              <div class="kpi-value">$${metricas.totalCobroEnviosUsd.toFixed(2)}</div>
-              <div style="font-size: 10px; margin-top: 4px; opacity: 0.9;">Deliv: $${metricas.totalDeliveryCobroUsd.toFixed(2)} | Nac: $${metricas.totalEnviosNacionalesCobroUsd.toFixed(2)}</div>
-           </div>
-           <div class="card bg-emerald card-shadow">
-              <div class="kpi-title" style="color: #a7f3d0;">Ventas Netas (Prod.) ($)</div>
-              <div class="kpi-value">$${metricas.totalNetoProductosUsd.toFixed(2)}</div>
-           </div>
-           <div class="card bg-blue-consign card-shadow">
-              <div class="kpi-title" style="color: #bae6fd;">Ingresos Consignaciones ($)</div>
-              <div class="kpi-value">$${totalIngresosConsignacionesUsd.toFixed(2)}</div>
-              <div style="font-size: 10px; margin-top: 4px; opacity: 0.9;">Abonos recibidos en el periodo</div>
-           </div>
-        </div>
-
-        <div class="dashboard-grid-3">
-           <div class="card card-border flex-row">
-              <div class="icon-box icon-orange">
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 18H3c-.6 0-1-.4-1-1V7c0-.6.4-1 1-1h10c.6 0 1 .4 1 1v11"/><path d="M14 9h4l4 4v5c0 .6-.4 1-1 1h-2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>
-              </div>
-              <div>
-                 <div class="kpi-title" style="color: #64748b; margin-bottom: 2px;">Ventas y Abonos en Envíos</div>
-                 <div class="kpi-value" style="font-size: 20px; color: #0f172a;">$${metricas.ventasEnviosUsd.toFixed(2)}</div>
-              </div>
-           </div>
-           <div class="card card-border flex-row">
-              <div class="icon-box icon-blue">
-                 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
-              </div>
-              <div>
-                 <div class="kpi-title" style="color: #64748b; margin-bottom: 2px;">Ventas y Abonos Delivery</div>
-                 <div class="kpi-value" style="font-size: 20px; color: #0f172a;">$${metricas.ventasDeliveryUsd.toFixed(2)}</div>
-              </div>
-           </div>
-           <div class="card card-border flex-row">
-              <div class="icon-box icon-indigo">
-                 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"/><path d="M2 7h20"/><path d="M22 7v3a2 2 0 0 1-2 2v0a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 16 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 12 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 8 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 4 12v0a2 2 0 0 1-2-2V7"/></svg>
-              </div>
-              <div>
-                 <div class="kpi-title" style="color: #64748b; margin-bottom: 2px;">Ventas y Abonos Tienda</div>
-                 <div class="kpi-value" style="font-size: 20px; color: #0f172a;">$${metricas.ventasTiendaUsd.toFixed(2)}</div>
-              </div>
-           </div>
-        </div>
-
-        <div class="dashboard-grid-3">
-           <div class="card bg-light-green card-shadow">
-              <div class="kpi-title" style="color: #065f46;">Caja Física Dólares ($)</div>
-              <div class="kpi-value">$${cajaFisicaUsd.toFixed(2)}</div>
-              <div class="kpi-sub">Entró: $${metricas.totalEfectivoTienda.toFixed(2)}<br/>Salió (Vueltos): $${metricas.totalVueltosDados.toFixed(2)}</div>
-           </div>
-           <div class="card bg-light-cyan card-shadow">
-              <div class="kpi-title" style="color: #115e59;">Caja Física Bolívares (Bs)</div>
-              <div class="kpi-value">Bs. ${cajaFisicaBs.toLocaleString('es-VE', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
-              <div class="kpi-sub">Todo en gaveta (Los vueltos se dan digital)</div>
-           </div>
-           <div class="card bg-light-indigo card-shadow">
-              <div class="kpi-title" style="color: #3730a3;">Punto de Venta y TDC (Bs)</div>
-              <div class="kpi-value">Bs. ${totalPuntosTDC.toLocaleString('es-VE', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
-              <div class="kpi-sub">Punto normal: Bs. ${metricas.totalPuntoTiendaBs.toLocaleString('es-VE')}<br/>Tarjeta (+15%): Bs. ${metricas.totalTarjetaCreditoBs.toLocaleString('es-VE')}<br/><strong style="color:#312e81;">Equivalente USD: $${metricas.totalPuntosTDCUsd.toFixed(2)}</strong></div>
-           </div>
-        </div>
-
-        <div class="dashboard-grid-3">
-           <div class="card bg-purple card-shadow">
-              <div class="kpi-title" style="color: #e9d5ff;">Pagos ZELLE ($)</div>
-              <div class="kpi-value">$${metricas.ventasZelle.toFixed(2)}</div>
-           </div>
-           <div class="card card-shadow" style="background: #eff6ff; color: #1e3a8a; border-bottom: 4px solid #bfdbfe;">
-              <div class="kpi-title" style="color: #1e40af;">Transferencia / Pago Móvil</div>
-              <div class="kpi-value">$${metricas.transfPagoMovilUsd.toFixed(2)}</div>
-              <div class="kpi-sub" style="color: #1d4ed8;">Bs. ${metricas.transfPagoMovilBs.toLocaleString('es-VE', {minimumFractionDigits: 2})}<br/>(Excluye Efectivo, Punto y TDC)</div>
-           </div>
-           <div class="card bg-light-slate card-shadow">
-              <div class="kpi-title" style="color: #475569;">Ingresos en Bs Netos</div>
-              <div class="kpi-value">Bs. ${metricas.ventasVES.toLocaleString('es-VE', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
-              <div class="kpi-sub" style="color: #64748b;">Bruto: Bs. ${metricas.ventasVES.toLocaleString('es-VE')}<br/>Salió en Vueltos (Pago Móvil): Bs. ${metricas.totalVueltosBs.toLocaleString('es-VE')}</div>
-           </div>
-        </div>
-
-        <h2>Rendimiento por Asesora</h2>
-    `;
-    
-    ventasPorAsesora.forEach(asesora => {
-       html += `
-         <div style="background: #f8fafc; padding: 15px; margin-top: 15px; border-radius: 8px; border-left: 4px solid #0ea5e9;">
-            <h3 style="margin: 0 0 10px 0; font-size: 14px;">${asesora.nombre.toUpperCase()}</h3>
-            <p style="margin: 0; font-size: 12px; font-weight: bold; color: #475569;">
-               Zelle: <span style="color:#6b21a8;">$${asesora.totalZelle.toFixed(2)}</span> | 
-               Bolívares / Efectivo: <span style="color:#059669;">$${asesora.totalUsd.toFixed(2)} (Neto sin envíos: $${(asesora.totalUsd - asesora.enviosUsd).toFixed(2)})</span> | 
-               Bolívares: <span style="color:#059669;">Bs. ${asesora.totalVes.toLocaleString('es-VE', {minimumFractionDigits:2, maximumFractionDigits:2})} (Neto sin envíos: Bs. ${(asesora.totalVes - asesora.enviosVes).toLocaleString('es-VE', {minimumFractionDigits:2})})</span>
-            </p>
-         </div>
-         <table>
-            <thead><tr><th style="width:25%;">Cliente Atendido</th><th style="width:20%;">Teléfono</th><th style="width:20%;">Origen / Abono</th><th style="width:15%; text-align:right;">Monto Bs</th><th style="width:20%; text-align:right;">Monto USD / Zelle</th></tr></thead>
-            <tbody>
-       `;
-       asesora.clientes.forEach(c => {
-          const isZelle = c.moneda === 'ZELLE';
-          html += `<tr>
-             <td><strong>${c.nombre}</strong></td>
-             <td>${c.telefono}</td>
-             <td><span style="background: #eef2ff; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: bold; color: #4338ca;">${c.origen}</span></td>
-             <td style="text-align:right; color:#059669;">${isZelle ? '-' : c.montoVes.toLocaleString('es-VE', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
-             <td style="text-align:right; font-weight:bold;">
-                $${c.montoUsd.toFixed(2)} ${isZelle ? '<span class="zelle-tag">ZELLE</span>' : ''}
-                ${c.costoEnvio > 0 ? `<br><span class="envio-tag">Incluye Envío: $${c.costoEnvio.toFixed(2)}</span>` : ''}
-                ${c.creditoRegalo > 0 ? `<br><span class="credito-tag">Crédito/Regalo: -$${c.creditoRegalo.toFixed(2)}</span>` : ''}
-             </td>
-          </tr>`;
-       });
-       html += `</tbody></table>`;
-    });
-
-    html += `
-        <h2 style="margin-top: 50px;">Resumen de Productos Vendidos</h2>
-        <div style="font-size: 10px; color: #64748b; margin-top: -5px; margin-bottom: 10px;">
-            * El "Valor Real ($)" refleja lo que realmente ingresó por ese producto luego de aplicar descuentos si los hubo (Los obsequios reflejan $0.00).
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th style="width: 46%;">Producto y Presentación</th>
-              <th style="width: 17%; text-align:center;">U. Envíos</th>
-              <th style="width: 17%; text-align:center;">U. Recepción</th>
-              <th style="width: 20%; text-align:right;">Valor Real ($)</th>
-            </tr>
-          </thead>
-          <tbody>
-    `;
-
-    if (listaProductosPDF.length === 0) {
-      html += `<tr><td colspan="4" style="text-align:center; padding: 30px; font-style: italic; color: #94a3b8;">No hay productos vendidos en este periodo.</td></tr>`;
-    } else {
-      listaProductosPDF.forEach(prod => {
-         html += `<tr>
-           <td><strong>${prod.nombre}</strong></td>
-           <td style="text-align:center; font-weight:bold; color:#ea580c;">${prod.unidadesEnvios}</td>
-           <td style="text-align:center; font-weight:bold; color:#3b82f6;">${prod.unidadesRecepcion}</td>
-           <td style="text-align:right; font-weight:bold; ${prod.valorRealUsd === 0 ? 'color:#94a3b8;' : 'color:#059669;'}">$${prod.valorRealUsd.toFixed(2)}</td>
-         </tr>`;
-      });
-    }
-    html += `</tbody></table>`;
-
-    const macroTablaPedidos = (tituloSeccion, listadoPedidos) => {
-       let tablaHtml = `<h2 style="margin-top: 50px;">${tituloSeccion} (${listadoPedidos.length})</h2><table>
-          <thead>
-            <tr>
-              <th style="width: 20%;">Cliente / Asesora</th>
-              <th style="width: 15%;">Ref. / Origen</th>
-              <th style="width: 45%;">Productos Facturados / Abono</th>
-              <th style="text-align:right; width: 10%;">Bs</th>
-              <th style="text-align:right; width: 10%;">USD</th>
-            </tr>
-          </thead>
-          <tbody>`;
-
-       if (listadoPedidos.length === 0) {
-          tablaHtml += `<tr><td colspan="5" style="text-align:center; padding: 20px; font-style: italic; color: #94a3b8;">No se registraron órdenes en esta sección.</td></tr>`;
-       } else {
-          listadoPedidos.forEach(p => {
-             const prodsFormat = p.esAbono ? '<span style="color:#059669; font-weight:bold;">💸 ABONO A CONSIGNACIÓN (PAGO SIN PRODUCTOS)</span>' : (typeof p.productos === 'string' ? p.productos.replace(/\n/g, '<br>') : JSON.stringify(p.productos));
-             const isZelle = p.moneda === 'ZELLE';
-             const costoEnvio = parseFloat(p.costoEnvio) || 0;
-             const creditoPdf = parseFloat(p.montoCreditoRegaloUsd) || 0;
-             
-             tablaHtml += `<tr>
-               <td><strong>${p.clienteNombre}</strong><br><span style="color:#64748b; font-size:10px;">${p.esAbono ? (p.fechaValidacion||p.fechaDespacho) : p.fechaDespacho}</span><br><span style="font-size:10px; font-weight:bold;">Asesora: ${p.asesora}</span></td>
-               <td><span style="background: #f1f5f9; padding: 4px 6px; border-radius: 4px; font-family: monospace;">${p.referencia || 'N/A'}</span><br><span style="font-size:9px; font-weight:bold; color:#4338ca; display:block; margin-top:4px;">${p.esAbono ? 'ABONO DEUDA' : (p.origenPedido || 'Sin Origen')}</span></td>
-               <td class="products-list">${prodsFormat}</td>
-               <td style="text-align:right; font-weight:bold; color:#059669;">${isZelle ? '-' : (p.montoVes || 0).toLocaleString('es-VE', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
-               <td style="text-align:right; font-weight:900; font-size:13px;">
-                  $${(p.montoUsd || 0).toFixed(2)} ${isZelle ? '<br><span class="zelle-tag">ZELLE</span>' : ''}
-                  ${costoEnvio > 0 ? `<br><span class="envio-tag">Costo: $${costoEnvio.toFixed(2)}</span>` : ''}
-                  ${creditoPdf > 0 ? `<br><span class="credito-tag">Crédito/Regalo: -$${creditoPdf.toFixed(2)}</span>` : ''}
-               </td>
-             </tr>`;
-          });
-       }
-       tablaHtml += `</tbody></table>`;
-       return tablaHtml;
-    };
-
-    html += macroTablaPedidos("Envíos Nacionales", pedidosEnviosNacionales);
-    html += macroTablaPedidos("Entregas en Tienda", pedidosEntregasTienda);
-    html += macroTablaPedidos("Delivery", pedidosDelivery);
-
-    if (consignacionesPendientes.length > 0) {
-       html += `
-        <h2 style="margin-top: 50px; color: #b45309; border-left-color: #f59e0b;">Cuentas por Cobrar (Consignaciones Activas)</h2>
-        <div style="font-size: 10px; color: #64748b; margin-top: -5px; margin-bottom: 10px;">
-            * Deuda activa de pedidos entregados a clientes o distribuidores. (Se descuentan los abonos automáticamente)
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th style="width: 30%;">Cliente / Teléfono</th>
-              <th style="width: 25%;">Asesora / Fecha Inicial</th>
-              <th style="width: 20%; text-align:right;">Total Facturado</th>
-              <th style="width: 25%; text-align:right;">Saldo Pendiente (USD)</th>
-            </tr>
-          </thead>
-          <tbody>
-       `;
-       consignacionesPendientes.forEach(p => {
-          html += `<tr>
-            <td><strong>${p.clienteNombre}</strong><br><span style="color:#64748b; font-size:10px;">${p.clienteTelefono}</span></td>
-            <td>${p.asesora}<br><span style="color:#64748b; font-size:10px;">${p.fechaDespacho}</span></td>
-            <td style="text-align:right; font-weight:bold;">$${(parseFloat(p.totalOrdenOriginalUsd) || parseFloat(p.montoUsd) || 0).toFixed(2)}</td>
-            <td style="text-align:right; font-weight:900; color:#ea580c; font-size:13px;">$${parseFloat(p.saldoPendiente).toFixed(2)}</td>
-          </tr>`;
-       });
-       html += `</tbody></table>`;
-    }
-
-    html += `
-      <div style="margin-top: 50px; border-top: 1px dashed #cbd5e1; padding-top: 20px; color: #94a3b8; font-size: 11px; text-align: center;">
-         Documento generado automáticamente por el Sistema de Gestión Bluher Sys el ${new Date().toLocaleString('es-VE')}
-      </div>
-    </body></html>`;
 
     printWindow.document.write(html);
     printWindow.document.close();
     setTimeout(() => { printWindow.print(); }, 1000);
   };
+
+  // Años disponibles para consulta histórica (desde 2024 hasta el año actual)
+  const aniosDisponibles = useMemo(() => {
+    const anioActual = getFechaCaracas().getFullYear();
+    const anioInicio = Math.min(2024, anioActual - 2);
+    const arr = [];
+    for (let y = anioActual; y >= anioInicio; y--) {
+      arr.push(y);
+    }
+    return arr;
+  }, []);
+
+  // Últimos 3 meses cerrados como accesos rápidos
+  const accesosRapidosMeses = useMemo(() => {
+    const hoy = getFechaCaracas();
+    return [1, 2, 3].map((offset) => {
+      const d = new Date(hoy.getFullYear(), hoy.getMonth() - offset, 1);
+      return {
+        mes: d.getMonth(),
+        anio: d.getFullYear(),
+        etiqueta: `${MESES_ES[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`
+      };
+    });
+  }, []);
+
+  const consultarPedidosMesEnFirebase = async (year, monthIndex) => {
+    const { tsInicio, tsFin } = getRangoTimestampsMes(year, monthIndex, 5, 3);
+    const pedidosRef = collection(db, 'artifacts', appId, 'public', 'data', 'pedidos');
+    const todosLeidos = [];
+    let lastDoc = null;
+    const BATCH_SIZE = 1000;
+    const MAX_BATCHES = 5;
+
+    for (let page = 0; page < MAX_BATCHES; page++) {
+      const constraints = [
+        where('fechaCreacion', '>=', tsInicio),
+        where('fechaCreacion', '<=', tsFin),
+        orderBy('fechaCreacion', 'asc'),
+        limit(BATCH_SIZE)
+      ];
+      if (lastDoc) constraints.push(startAfter(lastDoc));
+
+      const snap = await getDocs(query(pedidosRef, ...constraints));
+      snap.forEach((docSnap) => {
+        todosLeidos.push({ id: docSnap.id, ...docSnap.data() });
+      });
+
+      if (snap.docs.length < BATCH_SIZE) break;
+      lastDoc = snap.docs[snap.docs.length - 1];
+    }
+
+    const delMes = filtrarPedidosPorMes(todosLeidos, year, monthIndex);
+    delMes.sort((a, b) => (b.fechaCreacion || 0) - (a.fechaCreacion || 0));
+    return delMes;
+  };
+
+  const descargarPDFMesHistorico = async (targetMes = mesArchivo, targetAnio = anioArchivo) => {
+    if (descargandoMes) return;
+
+    const nombreMes = MESES_ES[targetMes];
+    const cacheKey = `${targetAnio}-${String(targetMes + 1).padStart(2, '0')}`;
+
+    // Abrir la ventana síncronamente dentro del clic para evitar bloqueo de pop-ups
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      setEstadoArchivo({
+        tipo: 'error',
+        texto: 'El navegador bloqueó la ventana emergente. Permite los pop-ups para descargar el PDF.'
+      });
+      return;
+    }
+
+    const yaEnCache = cacheMesesRef.current.has(cacheKey);
+
+    if (!yaEnCache) {
+      printWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+          <head><meta charset="utf-8" /><title>Generando PDF - ${nombreMes} ${targetAnio}</title></head>
+          <body style="font-family: system-ui, -apple-system, sans-serif; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; background:#f8fafc; color:#0f172a;">
+            <div style="text-align:center; padding:32px; background:white; border-radius:20px; box-shadow:0 10px 25px rgba(0,0,0,0.08); max-width:380px;">
+              <div style="font-size:18px; font-weight:800; margin-bottom:8px;">Consultando ${nombreMes} ${targetAnio}...</div>
+              <div style="font-size:13px; color:#64748b;">Descargando únicamente los registros de este mes para generar el PDF.</div>
+            </div>
+          </body>
+        </html>
+      `);
+      printWindow.document.close();
+    }
+
+    setDescargandoMes(true);
+    setEstadoArchivo(null);
+
+    try {
+      let pedidosDelMes;
+      if (yaEnCache) {
+        pedidosDelMes = cacheMesesRef.current.get(cacheKey);
+      } else {
+        pedidosDelMes = await consultarPedidosMesEnFirebase(targetAnio, targetMes);
+        cacheMesesRef.current.set(cacheKey, pedidosDelMes);
+        setCacheVersion((v) => v + 1);
+      }
+
+      if (!pedidosDelMes || pedidosDelMes.length === 0) {
+        printWindow.close();
+        setEstadoArchivo({
+          tipo: 'vacio',
+          texto: `No se encontraron ventas validadas en ${nombreMes} ${targetAnio}.`
+        });
+        setDescargandoMes(false);
+        return;
+      }
+
+      const metricasMes = calcularMetricasReporte(pedidosDelMes, catalogo);
+      const asesorasMes = calcularVentasPorAsesora(pedidosDelMes);
+      const ingresosConsigMes = calcularIngresosConsignacionesPorMes(abonosCaja, targetAnio, targetMes);
+
+      const html = generarHtmlReportePdf({
+        periodoEtiqueta: `Mes de ${nombreMes} ${targetAnio}`,
+        pedidosFiltrados: pedidosDelMes,
+        metricas: metricasMes,
+        ventasPorAsesora: asesorasMes,
+        totalIngresosConsignacionesUsd: ingresosConsigMes,
+        consignacionesPendientes: [],
+        catalogo,
+        brandLogo: BRAND_LOGO,
+        esArchivoHistorico: true
+      });
+
+      printWindow.document.open();
+      printWindow.document.write(html);
+      printWindow.document.close();
+
+      setEstadoArchivo({
+        tipo: 'ok',
+        texto: `${nombreMes} ${targetAnio}: ${pedidosDelMes.length} órdenes · Total bruto $${metricasMes.totalBrutoGeneralUsd.toFixed(2)}${yaEnCache ? ' (desde caché, 0 lecturas extra)' : ' (guardado en caché de sesión)'}.`
+      });
+
+      setTimeout(() => {
+        try {
+          printWindow.focus();
+          printWindow.print();
+        } catch (err) {
+          console.warn('No se pudo abrir el diálogo de impresión automáticamente:', err);
+        }
+      }, 900);
+    } catch (error) {
+      console.error('Error consultando mes histórico:', error);
+      try { printWindow.close(); } catch {}
+      setEstadoArchivo({
+        tipo: 'error',
+        texto: 'Ocurrió un error al consultar ese mes en Firebase. Revisa tu conexión e intenta de nuevo.'
+      });
+    } finally {
+      setDescargandoMes(false);
+    }
+  };
+
+  const cacheKeySeleccionado = `${anioArchivo}-${String(mesArchivo + 1).padStart(2, '0')}`;
+  const mesSeleccionadoEnCache = useMemo(
+    () => cacheMesesRef.current.has(cacheKeySeleccionado),
+    [cacheKeySeleccionado, cacheVersion]
+  );
 
   return (
     <div className="space-y-8 animate-in fade-in">
@@ -904,12 +581,164 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
             </div>
             
             {verDinero && (
-              <button onClick={imprimirPDFVentas} className="bg-sky-600 hover:bg-sky-700 text-white font-bold py-3 px-6 rounded-xl flex items-center justify-center gap-2 text-xs shadow-md transition-colors w-full sm:w-auto shrink-0">
-                 <FileOutput size={16}/> Exportar PDF
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto shrink-0">
+                <button
+                  onClick={() => setMostrarArchivoMensual((prev) => !prev)}
+                  className={`font-bold py-3 px-5 rounded-xl flex items-center justify-center gap-2 text-xs shadow-sm transition-colors w-full sm:w-auto shrink-0 border ${
+                    mostrarArchivoMensual
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-indigo-50 dark:bg-indigo-900/30 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                  }`}
+                >
+                  <History size={16} /> PDF Meses Anteriores
+                </button>
+
+                <button onClick={imprimirPDFVentas} className="bg-sky-600 hover:bg-sky-700 text-white font-bold py-3 px-6 rounded-xl flex items-center justify-center gap-2 text-xs shadow-md transition-colors w-full sm:w-auto shrink-0">
+                  <FileOutput size={16}/> Exportar PDF
+                </button>
+              </div>
             )}
           </div>
         </div>
+
+        {mostrarArchivoMensual && verDinero && (
+          <div className="bg-indigo-50/70 dark:bg-indigo-950/30 p-5 md:p-6 rounded-2xl border-2 border-indigo-200 dark:border-indigo-800/70 space-y-4 animate-in slide-in-from-top-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400 rounded-xl shrink-0">
+                  <History size={20} />
+                </div>
+                <div>
+                  <h3 className="font-black text-indigo-950 dark:text-indigo-200 text-base">
+                    Descarga de PDF de Meses Anteriores
+                  </h3>
+                  <p className="text-xs font-medium text-indigo-800/80 dark:text-indigo-300/80 mt-0.5 leading-relaxed">
+                    Consulta <strong>solo el mes que elijas</strong> directamente en Firebase (sin cargar todo el historial en tiempo real) para proteger tu cuota gratuita. Si vuelves a descargar el mismo mes en esta sesión, se reutiliza desde caché sin lecturas extra.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMostrarArchivoMensual(false)}
+                className="p-1.5 rounded-lg text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
+                aria-label="Cerrar panel de meses anteriores"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Accesos rápidos últimos 3 meses cerrados */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                Accesos rápidos:
+              </span>
+              {accesosRapidosMeses.map((item) => {
+                const activo = mesArchivo === item.mes && anioArchivo === item.anio;
+                return (
+                  <button
+                    key={`${item.anio}-${item.mes}`}
+                    type="button"
+                    onClick={() => {
+                      setMesArchivo(item.mes);
+                      setAnioArchivo(item.anio);
+                      setEstadoArchivo(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
+                      activo
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                        : 'bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800 hover:border-indigo-400'
+                    }`}
+                  >
+                    {item.etiqueta}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+              <div className="sm:col-span-4">
+                <label className="text-[10px] font-black uppercase text-indigo-700 dark:text-indigo-300 mb-1.5 ml-1 block">
+                  Mes a descargar
+                </label>
+                <select
+                  value={mesArchivo}
+                  onChange={(e) => {
+                    setMesArchivo(Number(e.target.value));
+                    setEstadoArchivo(null);
+                  }}
+                  disabled={descargandoMes}
+                  className="w-full p-3 text-sm font-bold rounded-xl border-2 border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-800 text-slate-800 dark:text-white outline-none focus:border-indigo-500 transition-colors cursor-pointer"
+                >
+                  {MESES_ES.map((nombre, idx) => (
+                    <option key={nombre} value={idx}>{nombre}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-3">
+                <label className="text-[10px] font-black uppercase text-indigo-700 dark:text-indigo-300 mb-1.5 ml-1 block">
+                  Año
+                </label>
+                <select
+                  value={anioArchivo}
+                  onChange={(e) => {
+                    setAnioArchivo(Number(e.target.value));
+                    setEstadoArchivo(null);
+                  }}
+                  disabled={descargandoMes}
+                  className="w-full p-3 text-sm font-bold rounded-xl border-2 border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-800 text-slate-800 dark:text-white outline-none focus:border-indigo-500 transition-colors cursor-pointer"
+                >
+                  {aniosDisponibles.map((y) => (
+                    <option key={y} value={y}>{y}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-5">
+                <button
+                  type="button"
+                  onClick={() => descargarPDFMesHistorico(mesArchivo, anioArchivo)}
+                  disabled={descargandoMes}
+                  className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-black py-3.5 px-5 rounded-xl shadow-md transition-all flex items-center justify-center gap-2 text-xs uppercase tracking-wider"
+                >
+                  {descargandoMes ? (
+                    <>
+                      <Loader2 size={16} className="animate-spin" />
+                      Consultando {MESES_ES[mesArchivo]} {anioArchivo}...
+                    </>
+                  ) : (
+                    <>
+                      <FileOutput size={16} />
+                      Descargar PDF {MESES_ES[mesArchivo]} {anioArchivo}
+                      {mesSeleccionadoEnCache && (
+                        <span className="ml-1 text-[9px] bg-white/20 px-1.5 py-0.5 rounded-md">Caché</span>
+                      )}
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {estadoArchivo && (
+              <div
+                className={`p-3.5 rounded-xl text-xs font-bold flex items-center gap-2 border ${
+                  estadoArchivo.tipo === 'ok'
+                    ? 'bg-emerald-50 dark:bg-emerald-900/25 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                    : estadoArchivo.tipo === 'vacio'
+                      ? 'bg-amber-50 dark:bg-amber-900/25 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                      : 'bg-red-50 dark:bg-red-900/25 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800'
+                }`}
+              >
+                {estadoArchivo.tipo === 'ok' ? (
+                  <CheckCircle size={16} className="shrink-0" />
+                ) : (
+                  <AlertCircle size={16} className="shrink-0" />
+                )}
+                <span>{estadoArchivo.texto}</span>
+              </div>
+            )}
+          </div>
+        )}
 
         {rangoRango === 'custom' && (
           <div className="flex flex-col sm:flex-row gap-4 items-center w-full animate-in slide-in-from-top-4 bg-slate-50 dark:bg-slate-900/50 p-5 rounded-2xl border border-slate-200 dark:border-slate-700">
