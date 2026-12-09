@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { ShoppingCart, ClipboardList, Clock, Store, Link, AlertTriangle, Sparkles, Loader2, Gift, Package, Search, CheckCircle, FileText, XCircle, MessageCircle, ShieldCheck, Percent, FileType, Ban, MessageSquare, Truck, StoreIcon, Bike, DollarSign } from 'lucide-react';
+import { ShoppingCart, ClipboardList, Clock, Store, Link, AlertTriangle, Sparkles, Loader2, Gift, Package, Search, CheckCircle, FileText, XCircle, MessageCircle, ShieldCheck, Percent, FileType, Ban, MessageSquare, Truck, StoreIcon, Bike, DollarSign, Calculator } from 'lucide-react';
 import { Input, InputDark, StatusBadge } from '../components/ui';
 import ModalCatalogo from '../components/modals/ModalCatalogo';
+import CotizacionRapida from '../components/ventas/CotizacionRapida';
 import { updateDoc, doc, addDoc, collection } from 'firebase/firestore';
 import { WORKER_GEMINI_URL, URL_GOOGLE_SCRIPT } from '../config/firebase';
 import { compressImage, fileToBase64 } from '../utils/image';
@@ -368,6 +369,28 @@ export default function PanelVentas({
     setPedidoDevuelto(null);
   };
 
+  const cargarCotizacionEnVenta = ({ carritoObj, preciosPersonalizados, productos, descuentoPorcentaje, costoEnvio }) => {
+    const base = editId ? defaultForm : formData;
+    const envioNum = parseFloat(costoEnvio) || 0;
+    setEditId(null);
+    setPedidoDevuelto(null);
+    setFormData({
+      ...base,
+      esAbono: false,
+      asesora: base.asesora || perfil?.nombre || '',
+      tasa: config?.tasaDia || base.tasa || '1',
+      carritoObj,
+      carritoObsequiosObj: null,
+      preciosPersonalizados: preciosPersonalizados || {},
+      productos,
+      descuentoPorcentaje: descuentoPorcentaje || '0',
+      costoEnvio: envioNum > 0 ? String(envioNum) : base.costoEnvio,
+      pagoEnvio: envioNum > 0 && base.tipoDespacho === 'Nacional' ? 'PAGADO' : base.pagoEnvio,
+      moneda: base.moneda === 'ZELLE' ? 'ZELLE' : 'USD'
+    });
+    setVista('nuevo');
+  };
+
   const anularPedidoVentas = (pedido) => {
     dialogs.prompt(`Estás a punto de ANULAR y descartar el pedido de ${pedido.clienteNombre}.\n\nEscribe el motivo de la cancelación:`, async (motivo) => {
       if (!motivo) return;
@@ -703,6 +726,8 @@ export default function PanelVentas({
       <div className="flex flex-wrap gap-4 mb-8 border-b dark:border-slate-700 pb-2 overflow-x-auto">
         {puedeCrear && <button onClick={() => { setVista('nuevo'); if (editId) cancelarEdicion(); }} className={`pb-3 font-black text-xs uppercase tracking-widest transition-colors ${vista === 'nuevo' ? 'text-sky-600 border-b-2 border-sky-600' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'}`}><ShoppingCart size={18} className="inline mr-1" /> {editId ? 'Corrigiendo' : 'Registrar'}</button>}
 
+        {puedeCrear && <button onClick={() => setVista('cotizacion')} className={`pb-3 font-black text-xs uppercase tracking-widest transition-colors ${vista === 'cotizacion' ? 'text-emerald-600 border-b-2 border-emerald-600' : 'text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400'}`}><Calculator size={18} className="inline mr-1" /> Cotización Rápida</button>}
+
         <button onClick={() => setVista('historial')} className={`pb-3 font-black text-xs uppercase tracking-widest transition-colors ${vista === 'historial' ? 'text-sky-600 border-b-2 border-sky-600' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'}`}><ClipboardList size={18} className="inline mr-1" /> Historial</button>
 
         {puedeCrear && <button onClick={() => setVista('espera')} className={`pb-3 font-black text-xs uppercase tracking-widest transition-colors ${vista === 'espera' ? 'text-amber-500 border-b-2 border-amber-500' : 'text-slate-400 hover:text-amber-500'}`}><Clock size={18} className="inline mr-1" /> Espera ({enEspera.length})</button>}
@@ -746,6 +771,20 @@ export default function PanelVentas({
               <div className="text-xs opacity-90 font-medium">Los precios del sistema ya incluyen esta rebaja automáticamente.</div>
             </div>
           </div>
+        </div>
+      )}
+      {puedeCrear && (
+        <div className={vista === 'cotizacion' ? '' : 'hidden'}>
+          <CotizacionRapida
+            catalogo={catalogo}
+            stock={stock}
+            config={config}
+            tasaActualizadaHoy={tasaActualizadaHoy}
+            isGlobalDiscountActive={isGlobalDiscountActive}
+            globalDiscountPercent={globalDiscountPercent}
+            dialogs={dialogs}
+            onPasarAVenta={cargarCotizacionEnVenta}
+          />
         </div>
       )}
       {vista === 'nuevo' && puedeCrear && (
