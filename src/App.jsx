@@ -54,6 +54,9 @@ export default function App() {
   // ESTADO PARA COMUNICAR CLIENTES AL PANEL DE VENTAS
   const [clienteParaPedido, setClienteParaPedido] = useState(null);
 
+  // ESTADO PARA IMPRESIÓN SELECTIVA DE ETIQUETAS DESDE DESPACHO
+  const [etiquetasImpresion, setEtiquetasImpresion] = useState(null);
+
   const [dialogConfig, setDialogConfig] = useState(null);
   const dialogs = useMemo(() => ({
     alert: (msg, title) => setDialogConfig({ type: 'alert', message: msg, title: title || "Bluher" }),
@@ -433,6 +436,41 @@ export default function App() {
   }, [db, appId, pedidos, loggear]);
 
 
+  const handleImprimirEtiquetas = useCallback((pedidosSeleccionados, numeracion = {}) => {
+    if (!pedidosSeleccionados || pedidosSeleccionados.length === 0) return;
+    setEtiquetasImpresion({
+      pedidos: [...pedidosSeleccionados],
+      numeracion: { ...numeracion }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!etiquetasImpresion || etiquetasImpresion.pedidos.length === 0) return;
+
+    let limpiado = false;
+    const limpiar = () => {
+      if (limpiado) return;
+      limpiado = true;
+      setEtiquetasImpresion(null);
+    };
+
+    window.addEventListener('afterprint', limpiar);
+
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        window.print();
+      });
+    });
+
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      window.removeEventListener('afterprint', limpiar);
+    };
+  }, [etiquetasImpresion]);
+
+
   let content;
 
   if (isPublicRoute) {
@@ -501,10 +539,10 @@ export default function App() {
     const todayStrApp = `${ddApp}/${mmApp}/${tDateApp.getFullYear()}`;
 
     content = (
-      <div className="flex flex-col min-h-screen bg-[#f0f4f8] dark:bg-slate-900 text-slate-800 dark:text-slate-100 transition-colors selection:bg-sky-200 dark:selection:bg-sky-900">
+      <div className="flex flex-col min-h-screen bg-[#f0f4f8] dark:bg-slate-900 text-slate-800 dark:text-slate-100 transition-colors selection:bg-sky-200 dark:selection:bg-sky-900 print:bg-white print:min-h-0">
 
         {/* HEADER MÓVIL */}
-        <div className="md:hidden flex items-center justify-between bg-[#003366] dark:bg-slate-950 p-4 text-white sticky top-0 z-40 shadow-md">
+        <div className="md:hidden print:hidden flex items-center justify-between bg-[#003366] dark:bg-slate-950 p-4 text-white sticky top-0 z-40 shadow-md">
           <div className="flex items-center gap-3">
             <button onClick={() => setIsMobileMenuOpen(true)} className="p-1 rounded-md hover:bg-white/10 transition-colors">
               <Menu size={28} />
@@ -516,14 +554,14 @@ export default function App() {
           </button>
         </div>
 
-        <div className="flex flex-1 relative">
+        <div className="flex flex-1 relative print:block">
           {/* CORTINA MÓVIL */}
           {isMobileMenuOpen && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 md:hidden transition-opacity" onClick={() => setIsMobileMenuOpen(false)}></div>
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 md:hidden print:hidden transition-opacity" onClick={() => setIsMobileMenuOpen(false)}></div>
           )}
 
           {/* SIDEBAR LATERAL */}
-          <aside id="recepcion" className={`fixed inset-y-0 left-0 z-50 w-[280px] bg-[#003366] dark:bg-slate-950 text-slate-200 flex flex-col h-full transform transition-transform duration-300 ease-in-out md:sticky md:top-0 md:h-screen md:translate-x-0 ${isMobileMenuOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'}`}>
+          <aside id="recepcion" className={`print:hidden fixed inset-y-0 left-0 z-50 w-[280px] bg-[#003366] dark:bg-slate-950 text-slate-200 flex flex-col h-full transform transition-transform duration-300 ease-in-out md:sticky md:top-0 md:h-screen md:translate-x-0 ${isMobileMenuOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'}`}>
             <div className="p-8 pb-4 flex flex-col items-center border-b border-sky-800/50 dark:border-slate-800/50 relative">
               <button onClick={() => setIsMobileMenuOpen(false)} className="md:hidden absolute top-4 right-4 p-1.5 bg-white/10 rounded-full text-white hover:bg-white/20 transition-colors">
                 <X size={20} />
@@ -577,7 +615,7 @@ export default function App() {
           </aside>
 
           {/* VISTAS PRINCIPALES */}
-          <main className="flex-1 p-4 md:p-10 overflow-y-auto print:p-0 print:m-0 print:bg-white print:block w-full">
+          <main className="flex-1 p-4 md:p-10 overflow-y-auto print:p-0 print:m-0 print:bg-white print:block print:overflow-visible w-full">
             <div className="max-w-6xl mx-auto print:max-w-none print:mx-0">
               <div className="print:hidden">
 
@@ -588,7 +626,7 @@ export default function App() {
                 {activeTab === 'consignaciones' && showConsignaciones && <PanelConsignaciones perfil={userProfile} catalogo={catalogo} stock={stockInventario} config={configGral} db={db} appId={appId} loggear={loggear} dialogs={dialogs} />}
 
                 {activeTab === 'admin' && showAdmin && <PanelAdmin perfil={userProfile} config={configGral} pedidos={pedidos} stock={stockInventario} loggear={loggear} db={db} appId={appId} dialogs={dialogs} onCambiarFechaDespacho={cambiarFechaDespacho} onRenombrarAsesora={renombrarAsesora} onCargarPorRango={cargarPedidosPorRango} />}
-                {activeTab === 'despacho' && showDespacho && <PanelDespacho pedidos={pedidos} catalogo={catalogo} stock={stockInventario} cambiarEstado={cambiarEstadoPedido} db={db} appId={appId} loggear={loggear} dialogs={dialogs} perfil={userProfile} onCambiarFechaDespacho={cambiarFechaDespacho} onCargarPorFecha={cargarPedidosPorFecha} />}
+                {activeTab === 'despacho' && showDespacho && <PanelDespacho pedidos={pedidos} catalogo={catalogo} stock={stockInventario} cambiarEstado={cambiarEstadoPedido} db={db} appId={appId} loggear={loggear} dialogs={dialogs} perfil={userProfile} onCambiarFechaDespacho={cambiarFechaDespacho} onCargarPorFecha={cargarPedidosPorFecha} onImprimirEtiquetas={handleImprimirEtiquetas} />}
 
                 {activeTab === 'recepcion' && showRecepcion && <PanelRecepcion pedidos={pedidos} catalogo={catalogo} stock={stockInventario} perfil={userProfile} db={db} appId={appId} loggear={loggear} dialogs={dialogs} />}
 
@@ -601,23 +639,27 @@ export default function App() {
                 {activeTab === 'logs' && showLogs && <PanelLogs logs={logs} />}
               </div>
 
-              {/* VISTA DE IMPRESIÓN MASIVA (EXCLUYE RECEPCIÓN Y DELIVERY) */}
-              <VistaImpresion pedidos={pedidos.filter(p => {
-                if (p.status !== 'Validado') return false;
-                // Si es Delivery o Tienda no se imprime por lote, se procesan individual en el módulo Recepción
-                if (p.tipoDespacho === 'Tienda' || p.tipoDespacho === 'Delivery') return false;
+              {/* VISTA DE IMPRESIÓN DE ETIQUETAS (USA LA SELECCIÓN DE DESPACHO O POR DEFECTO HOY) */}
+              <VistaImpresion
+                pedidos={etiquetasImpresion ? etiquetasImpresion.pedidos : pedidos.filter(p => {
+                  if (p.status !== 'Validado' || p.esAbono) return false;
+                  // Si es Delivery o Tienda no se imprime por lote, se procesan individual en el módulo Recepción
+                  if (p.tipoDespacho === 'Tienda' || p.tipoDespacho === 'Delivery') return false;
 
-                if (!p.fechaDespacho || p.fechaDespacho === 'Sin Fecha') return false;
-                const parts = p.fechaDespacho.split('/');
-                if (parts.length !== 3) return false;
-                const timeDespacho = new Date(parts[2], parts[1] - 1, parts[0]).getTime();
+                  if (!p.fechaDespacho || p.fechaDespacho === 'Sin Fecha') return false;
+                  const parts = p.fechaDespacho.split('/');
+                  if (parts.length !== 3) return false;
+                  const timeDespacho = new Date(parts[2], parts[1] - 1, parts[0]).getTime();
 
-                const getVeneziaTimeApp = () => new Date(new Date().toLocaleString("en-US", { timeZone: "America/Caracas" }));
-                const tDateApp = getVeneziaTimeApp();
-                const timeHoy = new Date(tDateApp.getFullYear(), tDateApp.getMonth(), tDateApp.getDate()).getTime();
+                  const getVeneziaTimeApp = () => new Date(new Date().toLocaleString("en-US", { timeZone: "America/Caracas" }));
+                  const tDateApp = getVeneziaTimeApp();
+                  const timeHoy = new Date(tDateApp.getFullYear(), tDateApp.getMonth(), tDateApp.getDate()).getTime();
 
-                return timeDespacho <= timeHoy;
-              })} />
+                  return timeDespacho <= timeHoy;
+                })}
+                numeracion={etiquetasImpresion ? etiquetasImpresion.numeracion : {}}
+                mantenerOrden={Boolean(etiquetasImpresion)}
+              />
             </div>
           </main>
         </div>

@@ -5,7 +5,7 @@ import { URL_GOOGLE_SCRIPT } from '../config/firebase';
 import { compressImage } from '../utils/image';
 import { ROLES, BRAND_LOGO } from '../config/constants';
 
-export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado, db, appId, loggear, dialogs, perfil, onCambiarFechaDespacho, onCargarPorFecha }) {
+export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado, db, appId, loggear, dialogs, perfil, onCambiarFechaDespacho, onCargarPorFecha, onImprimirEtiquetas }) {
   const esAuditor = [ROLES.AUDITORIA, ROLES.ADMIN].includes(perfil?.role);
   const esAuditorPuro = perfil?.role === ROLES.AUDITORIA;
   const puedeAnular = [ROLES.ADMIN, ROLES.DESPACHO].includes(perfil?.role);
@@ -734,10 +734,20 @@ export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado,
   }, [pedidosAMostrar, numeracionDiaria]);
 
   const abrirModalImpresion = useCallback((listaDePedidos) => {
-    const ids = new Set(listaDePedidos.map(p => p.id));
-    setSeleccionEtiquetas(ids);
+    if (vistaDespacho === 'historial') {
+      setSeleccionEtiquetas(new Set());
+    } else {
+      const timeHoy = parseDateVzla(todayStr);
+      const idsDeHoy = listaDePedidos
+        .filter(p => {
+          const timeDesp = parseDateVzla(p.fechaDespacho);
+          return timeDesp === 0 || timeDesp <= timeHoy;
+        })
+        .map(p => p.id);
+      setSeleccionEtiquetas(new Set(idsDeHoy));
+    }
     setModalImpresion(true);
-  }, []);
+  }, [vistaDespacho, todayStr]);
 
   const toggleEtiqueta = useCallback((id) => {
     setSeleccionEtiquetas(prev => {
@@ -748,24 +758,24 @@ export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado,
   }, []);
 
   const imprimirSeleccionadas = useCallback(() => {
-    const ids = Array.from(seleccionEtiquetas);
-    if (ids.length === 0) return;
-    // Mark which pedido cards to print using a data-attribute approach
-    document.querySelectorAll('[data-pedido-id]').forEach(el => {
-      const id = el.getAttribute('data-pedido-id');
-      el.style.display = ids.includes(id) ? '' : 'none';
-    });
+    const pedidosSeleccionados = pedidosOrdenados.filter(p => seleccionEtiquetas.has(p.id));
+    if (pedidosSeleccionados.length === 0) return;
     setModalImpresion(false);
-    setTimeout(() => {
+    if (onImprimirEtiquetas) {
+      onImprimirEtiquetas(pedidosSeleccionados, numeracionDiaria);
+    } else {
       window.print();
-      // Restore after printing
-      setTimeout(() => {
-        document.querySelectorAll('[data-pedido-id]').forEach(el => {
-          el.style.display = '';
-        });
-      }, 1500);
-    }, 200);
-  }, [seleccionEtiquetas]);
+    }
+  }, [pedidosOrdenados, seleccionEtiquetas, numeracionDiaria, onImprimirEtiquetas]);
+
+  const imprimirEtiquetaIndividual = useCallback((pedido) => {
+    if (!pedido) return;
+    if (onImprimirEtiquetas) {
+      onImprimirEtiquetas([pedido], numeracionDiaria);
+    } else {
+      window.print();
+    }
+  }, [numeracionDiaria, onImprimirEtiquetas]);
 
   return (
     <div className="bg-white dark:bg-slate-800 p-4 md:p-8 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-700 transition-colors">
@@ -1132,6 +1142,16 @@ export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado,
                       Autorizar Envío Hoy
                     </button>
                   )}
+
+                  {!esSoloLectura && (
+                    <button
+                      onClick={() => imprimirEtiquetaIndividual(p)}
+                      className="w-full mt-3 bg-sky-50 hover:bg-sky-100 dark:bg-sky-900/30 dark:hover:bg-sky-900/50 text-sky-700 dark:text-sky-400 border border-sky-200 dark:border-sky-800 py-2 px-3 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5"
+                      title="Imprimir solo esta etiqueta"
+                    >
+                      <Printer size={14} /> Imprimir esta etiqueta
+                    </button>
+                  )}
                 </div>
 
                 <div className="lg:col-span-5 flex flex-col justify-start mt-2 lg:mt-0">
@@ -1298,38 +1318,69 @@ export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado,
               <button onClick={() => setModalImpresion(false)} className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors text-slate-500"><X size={20} /></button>
             </div>
 
-            <div className="flex gap-3 px-5 pt-4 pb-2 border-b border-slate-100 dark:border-slate-700">
-              <button onClick={() => setSeleccionEtiquetas(new Set(pedidosOrdenados.map(p => p.id)))} className="text-xs font-bold text-sky-600 hover:text-sky-800 underline transition-colors">Seleccionar Todas</button>
+            <div className="flex flex-wrap items-center gap-3 px-5 pt-4 pb-2 border-b border-slate-100 dark:border-slate-700">
+              <button onClick={() => setSeleccionEtiquetas(new Set(pedidosOrdenados.map(p => p.id)))} className="text-xs font-bold text-sky-600 hover:text-sky-800 underline transition-colors">Todas</button>
+              {vistaDespacho === 'pendientes' && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-600">|</span>
+                  <button
+                    onClick={() => {
+                      const timeHoy = parseDateVzla(todayStr);
+                      setSeleccionEtiquetas(new Set(
+                        pedidosOrdenados
+                          .filter(p => {
+                            const t = parseDateVzla(p.fechaDespacho);
+                            return t === 0 || t <= timeHoy;
+                          })
+                          .map(p => p.id)
+                      ));
+                    }}
+                    className="text-xs font-bold text-emerald-600 hover:text-emerald-800 underline transition-colors"
+                  >
+                    Solo Hoy
+                  </button>
+                </>
+              )}
               <span className="text-slate-300 dark:text-slate-600">|</span>
-              <button onClick={() => setSeleccionEtiquetas(new Set())} className="text-xs font-bold text-slate-500 hover:text-red-500 underline transition-colors">Deseleccionar Todas</button>
+              <button onClick={() => setSeleccionEtiquetas(new Set())} className="text-xs font-bold text-slate-500 hover:text-red-500 underline transition-colors">Ninguna</button>
               <span className="ml-auto text-xs font-bold text-slate-400">{seleccionEtiquetas.size}/{pedidosOrdenados.length} seleccionadas</span>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-2">
               {pedidosOrdenados.length === 0 ? (
                 <div className="py-10 text-center text-slate-400 italic font-bold">No hay pedidos en esta vista.</div>
-              ) : pedidosOrdenados.map(p => (
-                <label key={p.id} className={`flex items-center gap-4 p-3.5 rounded-xl border-2 cursor-pointer transition-all ${seleccionEtiquetas.has(p.id) ? 'border-sky-400 bg-sky-50 dark:bg-sky-900/20 dark:border-sky-600' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'}`}>
-                  <input
-                    type="checkbox"
-                    checked={seleccionEtiquetas.has(p.id)}
-                    onChange={() => toggleEtiqueta(p.id)}
-                    className="w-5 h-5 accent-sky-600 cursor-pointer rounded shrink-0"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <div className="font-bold text-slate-800 dark:text-slate-100 truncate">{p.clienteNombre}</div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5">
-                      <span className="font-bold text-sky-600">#{numeracionDiaria[p.id]}</span>
-                      <span>{p.courier || p.tipoDespacho || 'Nacional'}</span>
-                      {p.fechaDespacho && <span>· Sale: {p.fechaDespacho}</span>}
+              ) : pedidosOrdenados.map(p => {
+                const esManana = vistaDespacho === 'pendientes' && parseDateVzla(p.fechaDespacho) > parseDateVzla(todayStr);
+                return (
+                  <label key={p.id} className={`flex items-center gap-4 p-3.5 rounded-xl border-2 cursor-pointer transition-all ${seleccionEtiquetas.has(p.id) ? 'border-sky-400 bg-sky-50 dark:bg-sky-900/20 dark:border-sky-600' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'}`}>
+                    <input
+                      type="checkbox"
+                      checked={seleccionEtiquetas.has(p.id)}
+                      onChange={() => toggleEtiqueta(p.id)}
+                      className="w-5 h-5 accent-sky-600 cursor-pointer rounded shrink-0"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="font-bold text-slate-800 dark:text-slate-100 truncate flex items-center gap-2">
+                        <span className="truncate">{p.clienteNombre}</span>
+                        {esManana && (
+                          <span className="shrink-0 text-[9px] font-black uppercase bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300 px-1.5 py-0.5 rounded border border-red-200 dark:border-red-800">
+                            Mañana
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5">
+                        <span className="font-bold text-sky-600">#{numeracionDiaria[p.id]}</span>
+                        <span>{p.courier || p.tipoDespacho || 'Nacional'}</span>
+                        {p.fechaDespacho && <span>· Sale: {p.fechaDespacho}</span>}
+                      </div>
                     </div>
-                  </div>
-                  {seleccionEtiquetas.has(p.id)
-                    ? <span className="shrink-0 text-sky-600 dark:text-sky-400"><CheckCircle size={18} /></span>
-                    : <span className="shrink-0 text-slate-300 dark:text-slate-600"><X size={18} /></span>
-                  }
-                </label>
-              ))}
+                    {seleccionEtiquetas.has(p.id)
+                      ? <span className="shrink-0 text-sky-600 dark:text-sky-400"><CheckCircle size={18} /></span>
+                      : <span className="shrink-0 text-slate-300 dark:text-slate-600"><X size={18} /></span>
+                    }
+                  </label>
+                );
+              })}
             </div>
 
             <div className="p-5 border-t border-slate-100 dark:border-slate-700 flex gap-3">

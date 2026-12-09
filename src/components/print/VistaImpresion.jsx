@@ -1,33 +1,35 @@
 import React, { useMemo } from 'react';
 import { BRAND_LOGO } from '../../config/constants';
 
-export default function VistaImpresion({ pedidos }) {
-  // 1. ORDEN ASCENDENTE: Los más antiguos primero
+export default function VistaImpresion({ pedidos, numeracion = {}, mantenerOrden = false }) {
+  // 1. ORDEN ASCENDENTE: Los más antiguos primero (o conserva el orden exacto de la selección)
   const pedidosOrdenados = useMemo(() => {
     if (!pedidos) return [];
+    if (mantenerOrden) return [...pedidos];
     return [...pedidos].sort((a, b) => a.fechaCreacion - b.fechaCreacion);
-  }, [pedidos]);
+  }, [pedidos, mantenerOrden]);
 
-  // Si no hay pedidos validados para imprimir, no renderizamos nada
+  // Si no hay pedidos para imprimir, no renderizamos nada
   if (pedidosOrdenados.length === 0) return null;
 
   return (
     // Cuadrícula de 2 columnas con espacio mínimo (gap-2) para maximizar etiquetas por hoja
-    <div className="hidden print:grid absolute top-0 left-0 w-full bg-white z-[9999] grid-cols-2 gap-2 p-2 text-black">
+    <div className="hidden print:grid print:static w-full bg-white grid-cols-2 gap-2 p-2 text-black">
       {pedidosOrdenados.map((pedido, index) => {
         
         const tipoDespacho = pedido.tipoDespacho || 'Nacional';
         const isDelivery = tipoDespacho === 'Delivery';
         const isTienda = tipoDespacho === 'Tienda';
         const isNacional = tipoDespacho === 'Nacional';
+        const numeroEtiqueta = numeracion[pedido.id] ?? (index + 1);
 
         return (
           // break-inside-avoid: Garantiza que la tarjeta no se divida entre dos páginas
-          <div key={pedido.id} className="relative w-full bg-white p-3 border-2 border-gray-800 rounded-xl break-inside-avoid">
+          <div key={pedido.id} data-print-pedido-id={pedido.id} className="relative w-full bg-white p-3 border-2 border-gray-800 rounded-xl break-inside-avoid">
             
             {/* NUMERACIÓN DIARIA */}
             <div className="absolute top-0 left-0 bg-black text-white px-2 py-0.5 font-black text-xs rounded-tl-lg rounded-br-lg">
-               #{index + 1}
+               #{numeroEtiqueta}
             </div>
 
             {/* ENCABEZADO: AGENCIA Y MODALIDAD */}
