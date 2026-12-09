@@ -17,10 +17,13 @@ import {
   Package,
   Clock,
   FileText,
-  Eye
+  Eye,
+  Bike,
+  Truck
 } from 'lucide-react';
 import {
   DEFAULT_MENSAJE_VALIDEZ,
+  AGENCIAS_ENVIO,
   normalizeSearchText,
   roundTwo,
   formatBs,
@@ -62,6 +65,8 @@ export default function CotizacionRapida({
   const [selectedCategory, setSelectedCategory] = useState('Todos');
   const [itemsSeleccionados, setItemsSeleccionados] = useState([]);
   const [descuentoExtra, setDescuentoExtra] = useState('');
+  const [tipoEnvio, setTipoEnvio] = useState('ninguno'); // 'ninguno' | 'delivery' | 'nacional'
+  const [agenciaEnvio, setAgenciaEnvio] = useState('');
   const [costoEnvio, setCostoEnvio] = useState('');
   const [mensajeValidez, setMensajeValidez] = useState(DEFAULT_MENSAJE_VALIDEZ);
   const [mostrarOpciones, setMostrarOpciones] = useState(false);
@@ -214,6 +219,8 @@ export default function CotizacionRapida({
   const limpiarCotizacion = () => {
     setItemsSeleccionados([]);
     setDescuentoExtra('');
+    setTipoEnvio('ninguno');
+    setAgenciaEnvio('');
     setCostoEnvio('');
     setMensajeValidez(DEFAULT_MENSAJE_VALIDEZ);
     setCopiado(false);
@@ -240,19 +247,22 @@ export default function CotizacionRapida({
       items: itemsParaCalculo,
       tasa: tasaSistema,
       descuentoPorcentaje: parseFloat(String(descuentoExtra).replace(',', '.')) || 0,
+      tipoEnvio,
       costoEnvio: parseFloat(String(costoEnvio).replace(',', '.')) || 0
     });
-  }, [itemsParaCalculo, tasaSistema, descuentoExtra, costoEnvio]);
+  }, [itemsParaCalculo, tasaSistema, descuentoExtra, tipoEnvio, costoEnvio]);
 
   const textoCotizacion = useMemo(() => {
     return generarTextoCotizacion({
       items: itemsParaCalculo,
       tasa: tasaSistema,
       descuentoPorcentaje: parseFloat(String(descuentoExtra).replace(',', '.')) || 0,
+      tipoEnvio,
+      agenciaEnvio,
       costoEnvio: parseFloat(String(costoEnvio).replace(',', '.')) || 0,
       mensajeValidez
     });
-  }, [itemsParaCalculo, tasaSistema, descuentoExtra, costoEnvio, mensajeValidez]);
+  }, [itemsParaCalculo, tasaSistema, descuentoExtra, tipoEnvio, agenciaEnvio, costoEnvio, mensajeValidez]);
 
   const totalUnidades = useMemo(
     () => itemsSeleccionados.reduce((acc, item) => acc + (item.cantidad || 0), 0),
@@ -335,6 +345,8 @@ export default function CotizacionRapida({
       preciosPersonalizados,
       productos: lineasTexto.join('\n'),
       descuentoPorcentaje: resumen.descuentoPorcentaje > 0 ? String(resumen.descuentoPorcentaje) : '0',
+      tipoEnvio: resumen.tipoEnvio,
+      agenciaEnvio,
       costoEnvio: resumen.costoEnvio > 0 ? String(resumen.costoEnvio) : ''
     });
   };
@@ -362,7 +374,6 @@ export default function CotizacionRapida({
 
   const tieneOpcionesActivas =
     (parseFloat(descuentoExtra) || 0) > 0 ||
-    (parseFloat(costoEnvio) || 0) > 0 ||
     mensajeValidez.trim() !== DEFAULT_MENSAJE_VALIDEZ;
 
   return (
@@ -758,7 +769,112 @@ export default function CotizacionRapida({
               </div>
             )}
 
-            {/* Ajustes Opcionales (Descuento, Envío, Mensaje de validez) */}
+            {/* Selector Rápido de Delivery / Envío Pago Nacional */}
+            <div className="border-t border-slate-100 dark:border-slate-700 pt-3 space-y-2.5">
+              <div className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 ml-1">
+                Agregar Delivery o Envío Pago (Opcional)
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTipoEnvio('ninguno')}
+                  className={`py-2 px-2.5 rounded-xl text-[11px] font-black uppercase tracking-wide border transition-all ${
+                    tipoEnvio === 'ninguno'
+                      ? 'bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-800 dark:border-slate-100 shadow-sm'
+                      : 'bg-slate-50 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  Sin envío
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTipoEnvio('delivery')}
+                  className={`py-2 px-2.5 rounded-xl text-[11px] font-black uppercase tracking-wide border transition-all flex items-center justify-center gap-1.5 ${
+                    tipoEnvio === 'delivery'
+                      ? 'bg-fuchsia-600 text-white border-fuchsia-600 shadow-sm'
+                      : 'bg-slate-50 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:border-fuchsia-300'
+                  }`}
+                >
+                  <Bike size={14} /> Delivery
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTipoEnvio('nacional')}
+                  className={`py-2 px-2.5 rounded-xl text-[11px] font-black uppercase tracking-wide border transition-all flex items-center justify-center gap-1.5 ${
+                    tipoEnvio === 'nacional'
+                      ? 'bg-sky-600 text-white border-sky-600 shadow-sm'
+                      : 'bg-slate-50 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:border-sky-300'
+                  }`}
+                >
+                  <Truck size={14} /> Envío Pago
+                </button>
+              </div>
+
+              {tipoEnvio === 'delivery' && (
+                <div className="bg-fuchsia-50/70 dark:bg-fuchsia-950/25 p-3 rounded-2xl border border-fuchsia-200 dark:border-fuchsia-800/60 animate-in fade-in">
+                  <label className="text-[10px] font-black uppercase text-fuchsia-700 dark:text-fuchsia-300 block mb-1 ml-1">
+                    Monto del Delivery ($)
+                  </label>
+                  <div className="relative flex items-center">
+                    <span className="absolute left-3 text-xs font-black text-fuchsia-500">$</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="Ej: 3"
+                      value={costoEnvio}
+                      onChange={(e) => setCostoEnvio(e.target.value)}
+                      className="w-full pl-7 pr-3 py-2 rounded-xl border border-fuchsia-200 dark:border-fuchsia-800 bg-white dark:bg-slate-800 text-sm font-black outline-none focus:border-fuchsia-500 dark:text-white"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {tipoEnvio === 'nacional' && (
+                <div className="bg-sky-50/70 dark:bg-sky-950/25 p-3 rounded-2xl border border-sky-200 dark:border-sky-800/60 space-y-2.5 animate-in fade-in">
+                  <div>
+                    <label className="text-[10px] font-black uppercase text-sky-700 dark:text-sky-300 block mb-1.5 ml-1">
+                      Agencia de Envío Nacional
+                    </label>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {AGENCIAS_ENVIO.map((agencia) => (
+                        <button
+                          key={agencia}
+                          type="button"
+                          onClick={() => setAgenciaEnvio(agencia)}
+                          className={`py-1.5 px-2 rounded-lg text-xs font-black border transition-all ${
+                            agenciaEnvio === agencia
+                              ? 'bg-sky-600 text-white border-sky-600 shadow-sm'
+                              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-sky-200 dark:border-slate-700 hover:border-sky-400'
+                          }`}
+                        >
+                          {agencia}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-black uppercase text-sky-700 dark:text-sky-300 block mb-1 ml-1">
+                      Monto Envío Pago ($)
+                    </label>
+                    <div className="relative flex items-center">
+                      <span className="absolute left-3 text-xs font-black text-sky-500">$</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="Ej: 3"
+                        value={costoEnvio}
+                        onChange={(e) => setCostoEnvio(e.target.value)}
+                        className="w-full pl-7 pr-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-800 text-sm font-black outline-none focus:border-sky-500 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Ajustes Opcionales (Descuento, Mensaje de validez) */}
             <div className="border-t border-slate-100 dark:border-slate-700 pt-3">
               <button
                 type="button"
@@ -767,7 +883,7 @@ export default function CotizacionRapida({
               >
                 <span className="flex items-center gap-1.5">
                   <SlidersHorizontal size={14} />
-                  Ajustes opcionales (Descuento, Envío, Nota)
+                  Ajustes opcionales (Descuento, Nota)
                 </span>
                 <span className="text-[10px] font-bold">
                   {tieneOpcionesActivas ? '● Activos' : mostrarOpciones ? 'Ocultar' : 'Mostrar'}
@@ -776,36 +892,20 @@ export default function CotizacionRapida({
 
               {mostrarOpciones && (
                 <div className="mt-3 space-y-3 bg-slate-50 dark:bg-slate-900/50 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700 animate-in fade-in">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 block mb-1 ml-1">
-                        Descuento (%)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        max="100"
-                        placeholder="0"
-                        value={descuentoExtra}
-                        onChange={(e) => setDescuentoExtra(e.target.value)}
-                        className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold outline-none focus:border-sky-500 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 block mb-1 ml-1">
-                        Envío / Delivery ($)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        placeholder="0"
-                        value={costoEnvio}
-                        onChange={(e) => setCostoEnvio(e.target.value)}
-                        className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold outline-none focus:border-sky-500 dark:text-white"
-                      />
-                    </div>
+                  <div>
+                    <label className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 block mb-1 ml-1">
+                      Descuento (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="100"
+                      placeholder="0"
+                      value={descuentoExtra}
+                      onChange={(e) => setDescuentoExtra(e.target.value)}
+                      className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold outline-none focus:border-sky-500 dark:text-white"
+                    />
                   </div>
                   <div>
                     <div className="flex items-center justify-between mb-1">

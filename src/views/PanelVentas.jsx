@@ -369,9 +369,16 @@ export default function PanelVentas({
     setPedidoDevuelto(null);
   };
 
-  const cargarCotizacionEnVenta = ({ carritoObj, preciosPersonalizados, productos, descuentoPorcentaje, costoEnvio }) => {
+  const cargarCotizacionEnVenta = ({ carritoObj, preciosPersonalizados, productos, descuentoPorcentaje, tipoEnvio, agenciaEnvio, costoEnvio }) => {
     const base = editId ? defaultForm : formData;
     const envioNum = parseFloat(costoEnvio) || 0;
+    const nuevoTipoDespacho =
+      tipoEnvio === 'delivery'
+        ? 'Delivery'
+        : tipoEnvio === 'nacional'
+          ? 'Nacional'
+          : base.tipoDespacho;
+
     setEditId(null);
     setPedidoDevuelto(null);
     setFormData({
@@ -379,13 +386,15 @@ export default function PanelVentas({
       esAbono: false,
       asesora: base.asesora || perfil?.nombre || '',
       tasa: config?.tasaDia || base.tasa || '1',
+      tipoDespacho: nuevoTipoDespacho,
+      courier: tipoEnvio === 'nacional' && agenciaEnvio ? agenciaEnvio : base.courier,
       carritoObj,
       carritoObsequiosObj: null,
       preciosPersonalizados: preciosPersonalizados || {},
       productos,
       descuentoPorcentaje: descuentoPorcentaje || '0',
       costoEnvio: envioNum > 0 ? String(envioNum) : base.costoEnvio,
-      pagoEnvio: envioNum > 0 && base.tipoDespacho === 'Nacional' ? 'PAGADO' : base.pagoEnvio,
+      pagoEnvio: tipoEnvio === 'nacional' && envioNum > 0 ? 'PAGADO' : base.pagoEnvio,
       moneda: base.moneda === 'ZELLE' ? 'ZELLE' : 'USD'
     });
     setVista('nuevo');

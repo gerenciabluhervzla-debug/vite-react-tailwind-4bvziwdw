@@ -1,4 +1,5 @@
 export const DEFAULT_MENSAJE_VALIDEZ = 'Esta cotización es válida por 24 horas.';
+export const AGENCIAS_ENVIO = ['ZOOM', 'MRW', 'Tealca', 'Domesa'];
 
 export function normalizeSearchText(str = '') {
   return String(str)
@@ -54,6 +55,7 @@ export function calcularCotizacion({
   items = [],
   tasa = 0,
   descuentoPorcentaje = 0,
+  tipoEnvio = 'ninguno',
   costoEnvio = 0
 }) {
   const lineas = items
@@ -77,7 +79,8 @@ export function calcularCotizacion({
   const descPct = Math.max(0, Math.min(100, roundTwo(Number(descuentoPorcentaje) || 0)));
   const montoDescuento = roundTwo(subtotalProductos * (descPct / 100));
   const subtotalConDescuento = roundTwo(Math.max(0, subtotalProductos - montoDescuento));
-  const envioNum = Math.max(0, roundTwo(Number(costoEnvio) || 0));
+  const envioActivo = tipoEnvio === 'delivery' || tipoEnvio === 'nacional';
+  const envioNum = envioActivo ? Math.max(0, roundTwo(Number(costoEnvio) || 0)) : 0;
   const totalUsd = roundTwo(subtotalConDescuento + envioNum);
 
   const tasaNum = Math.max(0, roundTwo(Number(tasa) || 0));
@@ -88,6 +91,7 @@ export function calcularCotizacion({
     subtotalProductos,
     descuentoPorcentaje: descPct,
     montoDescuento,
+    tipoEnvio: envioActivo ? tipoEnvio : 'ninguno',
     costoEnvio: envioNum,
     totalUsd,
     tasa: tasaNum,
@@ -99,8 +103,9 @@ export function calcularCotizacion({
  * Genera el texto plano con formato WhatsApp (*negritas* en montos en $ y total).
  * Ejemplo:
  * 1 x Cirugía Chocolate 1000ml *$26*
- * *Total: $26*
- * 26 x 937,35 = 24.371,10 Bs
+ * +3$ Delivery
+ * *Total: $29*
+ * 29 x 937,35 = 27.183,15 Bs
  *
  * Esta cotización es válida por 24 horas.
  */
@@ -108,6 +113,8 @@ export function generarTextoCotizacion({
   items = [],
   tasa = 0,
   descuentoPorcentaje = 0,
+  tipoEnvio = 'ninguno',
+  agenciaEnvio = '',
   costoEnvio = 0,
   mensajeValidez = DEFAULT_MENSAJE_VALIDEZ
 }) {
@@ -115,6 +122,7 @@ export function generarTextoCotizacion({
     items,
     tasa,
     descuentoPorcentaje,
+    tipoEnvio,
     costoEnvio
   });
 
@@ -134,7 +142,16 @@ export function generarTextoCotizacion({
   }
 
   if (calculo.costoEnvio > 0) {
-    filas.push(`Envío / Delivery *$${formatUsd(calculo.costoEnvio)}*`);
+    if (calculo.tipoEnvio === 'delivery') {
+      filas.push(`+${formatUsd(calculo.costoEnvio)}$ Delivery`);
+    } else if (calculo.tipoEnvio === 'nacional') {
+      const agenciaLimpia = String(agenciaEnvio || '').trim();
+      filas.push(
+        agenciaLimpia
+          ? `+${formatUsd(calculo.costoEnvio)}$ Envío Pago ${agenciaLimpia}`
+          : `+${formatUsd(calculo.costoEnvio)}$ Envío Pago`
+      );
+    }
   }
 
   filas.push(`*Total: $${formatUsd(calculo.totalUsd)}*`);
