@@ -34,11 +34,29 @@ import {
     const itemsObj = m.items || m.carritoObj || {};
     const entradas = Object.entries(itemsObj).filter(([, q]) => Number(q) > 0);
     const totalUnidades = entradas.reduce((acc, [, q]) => acc + (Number(q) || 0), 0);
+    const productosLista = entradas.map(([k, q]) => {
+      const [nombre = k, presentacion = ''] = String(k).split('|');
+      return {
+        qty: Number(q) || 0,
+        nombre: nombre.trim(),
+        presentacion: presentacion.trim()
+      };
+    });
     const detalleProductos = entradas
       .map(([k, q]) => `${q}x ${k.replace('|', ' - ')}`)
       .join(' | ');
   
     const faltantes = meta.esIngreso ? calcularFaltantesFactura(m.facturaDetalle) : [];
+    const faltantesLista = faltantes.map((f) => {
+      const [nombre = f.llaveCatalogo, presentacion = ''] = String(f.llaveCatalogo || '').split('|');
+      return {
+        faltante: f.faltante,
+        nombre: nombre.trim(),
+        presentacion: presentacion.trim(),
+        recibida: f.cantidadRecibida,
+        facturada: f.cantidadFacturada
+      };
+    });
     const detalleFaltantes = faltantes
       .map((f) => `${f.faltante}x ${f.llaveCatalogo.replace('|', ' - ')} (${f.cantidadRecibida}/${f.cantidadFacturada})`)
       .join(' | ');
@@ -46,6 +64,7 @@ import {
     let tipoEtiqueta = meta.tipo;
     let colorBg = '#f8fafc';
     let colorText = '#334155';
+    let colorBorder = '#64748b';
     let origenLabel = '-';
     let destinoLabel = '-';
   
@@ -53,12 +72,14 @@ import {
       tipoEtiqueta = 'INGRESO';
       colorBg = '#ecfdf5';
       colorText = '#047857';
+      colorBorder = '#059669';
       origenLabel = m.proveedorFactura || 'Proveedor / Fábrica';
       destinoLabel = etiquetaAlmacen(meta.destinoKey);
     } else if (meta.esSalida) {
       tipoEtiqueta = 'SALIDA / MERMA';
       colorBg = '#fef2f2';
       colorText = '#b91c1c';
+      colorBorder = '#dc2626';
       origenLabel = etiquetaAlmacen(meta.origenKey);
       destinoLabel = m.motivoSalida || 'Ajuste / Merma';
     } else if (meta.esTransferencia) {
@@ -66,6 +87,7 @@ import {
       tipoEtiqueta = esR2E ? 'TRASPASO (RECEP. → ENVÍOS)' : 'TRASPASO (ENVÍOS → RECEP.)';
       colorBg = esR2E ? '#eef2ff' : '#faf5ff';
       colorText = esR2E ? '#4338ca' : '#7e22ce';
+      colorBorder = esR2E ? '#4f46e5' : '#9333ea';
       origenLabel = etiquetaAlmacen(meta.origenKey);
       destinoLabel = etiquetaAlmacen(meta.destinoKey);
     }
@@ -81,14 +103,17 @@ import {
       tipoEtiqueta,
       colorBg,
       colorText,
+      colorBorder,
       origenLabel,
       destinoLabel,
       estatus: meta.esCompletado ? 'COMPLETADO' : 'PENDIENTE',
       motivo: m.motivoSalida || (meta.esIngreso ? (m.estadoRecepcion || 'COMPLETA') : '-'),
       factura: [m.numeroFactura ? `Fact. ${m.numeroFactura}` : '', m.proveedorFactura || ''].filter(Boolean).join(' - ') || '-',
       estadoRecepcion: meta.esIngreso ? (m.estadoRecepcion || 'COMPLETA') : '-',
+      productosLista,
       detalleProductos: detalleProductos || '-',
       totalUnidades,
+      faltantesLista,
       detalleFaltantes: detalleFaltantes || '-',
       nota: m.nota || '-',
       creadoPor: m.creadoPor || '-',
@@ -252,7 +277,8 @@ import {
   }
   
   /**
-   * Genera el HTML corporativo listo para imprimir / guardar como PDF de los movimientos de inventario.
+   * Genera el HTML corporativo en formato de TARJETAS (cards) con productos apilados verticalmente,
+   * listo para imprimir / guardar como PDF de los movimientos de inventario.
    */
   export function generarHtmlPdfMovimientos({
     movimientos = [],
@@ -267,34 +293,113 @@ import {
     const generacion = formatFechaHora(Date.now());
     const totalUnidadesGlobal = filas.reduce((acc, f) => acc + (Number(f.totalUnidades) || 0), 0);
   
-    const rowsHtml = filas
-      .map(
-        (f, idx) => `
-        <tr>
-          <td style="text-align:center; color:#64748b; font-weight:bold;">${idx + 1}</td>
-          <td style="white-space:nowrap; font-size:10px;">
-            <strong>${escapeHtml(f.fecha)}</strong><br/>
-            <span style="color:#64748b;">Por: ${escapeHtml(f.creadoPor)}</span>
-            ${f.aprobadoPor !== '-' ? `<br/><span style="color:#0369a1;">${escapeHtml(f.aprobadoPor)}</span>` : ''}
-          </td>
-          <td>
-            <span class="badge" style="background:${f.colorBg}; color:${f.colorText}; border:1px solid ${f.colorText}33;">${escapeHtml(f.tipoEtiqueta)}</span>
-            <div style="margin-top:4px; font-size:9px; font-weight:bold; color:${f.estatus === 'COMPLETADO' ? '#047857' : '#b45309'};">${escapeHtml(f.estatus)}</div>
-            ${f.motivo !== '-' ? `<div style="margin-top:2px; font-size:9px; color:#475569;">${escapeHtml(f.motivo)}</div>` : ''}
-          </td>
-          <td style="font-size:10px;">
-            <div><strong>De:</strong> ${escapeHtml(f.origenLabel)}</div>
-            <div><strong>A:</strong> ${escapeHtml(f.destinoLabel)}</div>
-            ${f.factura !== '-' ? `<div style="margin-top:3px; color:#047857; font-weight:bold;">${escapeHtml(f.factura)}</div>` : ''}
-          </td>
-          <td style="font-size:10px; line-height:1.4;">
-            <div>${escapeHtml(f.detalleProductos)}</div>
-            ${f.detalleFaltantes !== '-' ? `<div style="margin-top:4px; color:#b45309; background:#fffbeb; padding:3px 6px; border-radius:4px; font-size:9px;"><strong>Faltantes:</strong> ${escapeHtml(f.detalleFaltantes)}</div>` : ''}
-            ${f.nota !== '-' ? `<div style="margin-top:4px; color:#475569; font-style:italic; font-size:9px;">“${escapeHtml(f.nota)}”</div>` : ''}
-          </td>
-          <td style="text-align:center; font-weight:900; font-size:12px;">${f.totalUnidades}</td>
-        </tr>`
-      )
+    const cardsHtml = filas
+      .map((f, idx) => {
+        const esCompletado = f.estatus === 'COMPLETADO';
+        const statusBg = esCompletado ? '#dcfce7' : '#fef3c7';
+        const statusText = esCompletado ? '#166534' : '#92400e';
+  
+        const productosHtml =
+          f.productosLista.length > 0
+            ? f.productosLista
+                .map(
+                  (prod) => `
+                  <div class="prod-row">
+                    <div class="prod-left">
+                      <span class="prod-qty" style="background:${f.colorBg}; color:${f.colorText}; border:1px solid ${f.colorBorder}33;">${prod.qty}x</span>
+                      <span class="prod-name">${escapeHtml(prod.nombre)}</span>
+                    </div>
+                    ${prod.presentacion ? `<span class="prod-pres">${escapeHtml(prod.presentacion)}</span>` : ''}
+                  </div>`
+                )
+                .join('')
+            : '<div class="prod-empty">Sin productos detallados.</div>';
+  
+        const faltantesHtml =
+          f.faltantesLista.length > 0
+            ? `
+            <div class="faltantes-box">
+              <div class="faltantes-title">⚠️ Faltantes Pendientes de Factura</div>
+              ${f.faltantesLista
+                .map(
+                  (fal) => `
+                  <div class="faltante-row">
+                    <span><strong>Faltan ${fal.faltante}x</strong> ${escapeHtml(fal.nombre)}${fal.presentacion ? ` (${escapeHtml(fal.presentacion)})` : ''}</span>
+                    <span class="faltante-ratio">Recibido ${fal.recibida} / ${fal.facturada}</span>
+                  </div>`
+                )
+                .join('')}
+            </div>`
+            : '';
+  
+        const notaHtml =
+          f.nota && f.nota !== '-'
+            ? `
+            <div class="nota-box">
+              <span class="nota-label">Observación / Motivo:</span>
+              <span>${escapeHtml(f.nota)}</span>
+            </div>`
+            : '';
+  
+        const soportesPartes = [];
+        if (f.facturaUrl) soportesPartes.push('Factura adjunta');
+        if (f.fotosCount > 0) soportesPartes.push(`${f.fotosCount} foto${f.fotosCount === 1 ? '' : 's'} de soporte`);
+  
+        return `
+        <div class="mov-card" style="border-left: 5px solid ${f.colorBorder};">
+          <div class="card-head" style="background:${f.colorBg};">
+            <div class="card-head-left">
+              <span class="card-num">#${idx + 1}</span>
+              <span class="badge" style="background:#ffffff; color:${f.colorText}; border:1px solid ${f.colorBorder}55;">${escapeHtml(f.tipoEtiqueta)}</span>
+              <span class="badge" style="background:${statusBg}; color:${statusText};">${esCompletado ? '✓ COMPLETADO' : '⏳ PENDIENTE'}</span>
+              ${f.motivo !== '-' ? `<span class="badge badge-motivo">${escapeHtml(f.motivo)}</span>` : ''}
+            </div>
+            <div class="card-head-right">
+              <span class="card-date">${escapeHtml(f.fecha)}</span>
+              <span class="card-total-uds" style="background:${f.colorBorder};">Total: ${f.totalUnidades} uds</span>
+            </div>
+          </div>
+  
+          <div class="card-meta">
+            <div class="meta-item">
+              <span class="meta-label">Ruta / Almacenes</span>
+              <span class="meta-val"><strong>De:</strong> ${escapeHtml(f.origenLabel)} &nbsp;→&nbsp; <strong>A:</strong> ${escapeHtml(f.destinoLabel)}</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Responsables</span>
+              <span class="meta-val">
+                Reg: <strong>${escapeHtml(f.creadoPor)}</strong>
+                ${f.aprobadoPor !== '-' ? ` &nbsp;·&nbsp; Aprob/Edit: <strong>${escapeHtml(f.aprobadoPor)}</strong>` : ''}
+              </span>
+            </div>
+            ${
+              f.factura !== '-'
+                ? `<div class="meta-item">
+                     <span class="meta-label">Factura / Proveedor</span>
+                     <span class="meta-val" style="color:#047857; font-weight:800;">${escapeHtml(f.factura)}</span>
+                   </div>`
+                : ''
+            }
+          </div>
+  
+          <div class="card-body">
+            <div class="prod-header">
+              <span>Detalle de Productos (${f.productosLista.length} ${f.productosLista.length === 1 ? 'artículo' : 'artículos'})</span>
+              <span>Presentación</span>
+            </div>
+            <div class="prod-list">
+              ${productosHtml}
+            </div>
+            ${faltantesHtml}
+            ${notaHtml}
+            ${
+              soportesPartes.length > 0
+                ? `<div class="soportes-line">📎 Respaldos guardados en Drive: ${escapeHtml(soportesPartes.join(' · '))}</div>`
+                : ''
+            }
+          </div>
+        </div>`;
+      })
       .join('');
   
     return `<!DOCTYPE html>
@@ -303,32 +408,68 @@ import {
     <meta charset="UTF-8" />
     <title>Movimientos de Inventario - Bluher (${escapeHtml(fechaDesde)} a ${escapeHtml(fechaHasta)})</title>
     <style>
-      @page { size: landscape; margin: 12mm; }
-      body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 0; padding: 20px; background: #fff; }
-      .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #003366; padding-bottom: 12px; margin-bottom: 16px; }
-      .header h1 { margin: 0; font-size: 20px; color: #003366; text-transform: uppercase; letter-spacing: 0.5px; }
-      .header p { margin: 4px 0 0; font-size: 11px; color: #475569; font-weight: 600; }
-      .logo { max-height: 46px; object-fit: contain; }
-      .kpi-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 16px; }
-      .kpi { border-radius: 10px; padding: 10px 12px; border: 1px solid #e2e8f0; }
-      .kpi-label { font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; }
-      .kpi-val { font-size: 18px; font-weight: 900; margin-top: 2px; }
-      .kpi-sub { font-size: 9px; font-weight: 700; margin-top: 2px; opacity: 0.85; }
-      table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-      thead { display: table-header-group; }
-      tr { page-break-inside: avoid; }
-      th { background: #0f172a; color: #fff; font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; padding: 8px 7px; text-align: left; }
-      td { border-bottom: 1px solid #e2e8f0; padding: 8px 7px; vertical-align: top; }
-      tbody tr:nth-child(even) { background: #f8fafc; }
-      .badge { display: inline-block; padding: 2px 7px; border-radius: 5px; font-size: 9px; font-weight: 900; text-transform: uppercase; }
-      .footer { margin-top: 22px; display: flex; justify-content: space-between; font-size: 10px; color: #64748b; border-top: 1px dashed #cbd5e1; padding-top: 10px; }
+      @page { size: portrait; margin: 11mm; }
+      * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+      body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 0; padding: 14px; background: #ffffff; }
+  
+      .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #003366; padding-bottom: 10px; margin-bottom: 14px; }
+      .header h1 { margin: 0; font-size: 18px; color: #003366; text-transform: uppercase; letter-spacing: 0.4px; }
+      .header p { margin: 4px 0 0; font-size: 10.5px; color: #475569; font-weight: 600; }
+      .logo { max-height: 44px; object-fit: contain; }
+  
+      .kpi-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 16px; }
+      .kpi { border-radius: 10px; padding: 8px 10px; border: 1px solid #e2e8f0; }
+      .kpi-label { font-size: 8px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; }
+      .kpi-val { font-size: 16px; font-weight: 900; margin-top: 2px; }
+      .kpi-sub { font-size: 8.5px; font-weight: 700; margin-top: 2px; opacity: 0.85; }
+  
+      .cards-stack { display: flex; flex-direction: column; gap: 12px; }
+  
+      .mov-card { border: 1px solid #cbd5e1; border-radius: 12px; overflow: hidden; background: #ffffff; break-inside: avoid; page-break-inside: avoid; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06); }
+      .card-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 12px; border-bottom: 1px solid #e2e8f0; }
+      .card-head-left { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+      .card-head-right { display: flex; align-items: center; gap: 8px; }
+      .card-num { font-size: 11px; font-weight: 900; color: #475569; }
+      .badge { display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 8.5px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.3px; }
+      .badge-motivo { background: #ffffff; color: #475569; border: 1px solid #cbd5e1; }
+      .card-date { font-size: 10px; font-weight: 700; color: #334155; }
+      .card-total-uds { color: #ffffff; font-size: 10px; font-weight: 900; padding: 3px 9px; border-radius: 999px; }
+  
+      .card-meta { display: flex; flex-wrap: wrap; gap: 10px 20px; padding: 8px 12px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; }
+      .meta-item { display: flex; flex-direction: column; gap: 1px; }
+      .meta-label { font-size: 8px; font-weight: 800; text-transform: uppercase; color: #64748b; letter-spacing: 0.4px; }
+      .meta-val { font-size: 10px; color: #1e293b; }
+  
+      .card-body { padding: 10px 12px; }
+      .prod-header { display: flex; justify-content: space-between; font-size: 8.5px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.5px; color: #64748b; padding-bottom: 5px; border-bottom: 1px solid #e2e8f0; margin-bottom: 4px; }
+      .prod-list { display: flex; flex-direction: column; }
+      .prod-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 5px 4px; border-bottom: 1px dashed #e2e8f0; }
+      .prod-row:last-child { border-bottom: none; }
+      .prod-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .prod-qty { font-size: 10px; font-weight: 900; padding: 2px 7px; border-radius: 6px; min-width: 34px; text-align: center; flex-shrink: 0; }
+      .prod-name { font-size: 11px; font-weight: 700; color: #0f172a; }
+      .prod-pres { font-size: 9px; font-weight: 800; text-transform: uppercase; color: #475569; background: #f1f5f9; border: 1px solid #e2e8f0; padding: 2px 7px; border-radius: 5px; white-space: nowrap; flex-shrink: 0; }
+      .prod-empty { font-size: 10px; color: #94a3b8; font-style: italic; padding: 6px 0; }
+  
+      .faltantes-box { margin-top: 8px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 7px 10px; }
+      .faltantes-title { font-size: 8.5px; font-weight: 900; text-transform: uppercase; color: #92400e; margin-bottom: 4px; }
+      .faltante-row { display: flex; justify-content: space-between; font-size: 9.5px; color: #78350f; padding: 2px 0; }
+      .faltante-ratio { font-weight: 800; color: #b45309; }
+  
+      .nota-box { margin-top: 8px; background: #f8fafc; border-left: 3px solid #f59e0b; border-radius: 0 6px 6px 0; padding: 6px 10px; font-size: 10px; color: #334155; }
+      .nota-label { font-weight: 900; color: #b45309; margin-right: 4px; text-transform: uppercase; font-size: 8.5px; }
+  
+      .soportes-line { margin-top: 7px; font-size: 9px; font-weight: 700; color: #64748b; }
+      .empty-state { text-align: center; padding: 30px; color: #64748b; border: 2px dashed #cbd5e1; border-radius: 12px; font-size: 12px; font-weight: 700; }
+  
+      .footer { margin-top: 18px; display: flex; justify-content: space-between; font-size: 9.5px; color: #64748b; border-top: 1px dashed #cbd5e1; padding-top: 10px; }
     </style>
   </head>
   <body>
     <div class="header">
       <div>
         <h1>Historial de Movimientos de Inventario</h1>
-        <p>Período: ${escapeHtml(fechaDesde)} al ${escapeHtml(fechaHasta)} &nbsp;|&nbsp; Filtro Tipo: ${escapeHtml(filtros.filtroTipo || 'TODOS')} &nbsp;|&nbsp; Estatus: ${escapeHtml(filtros.filtroEstatus || 'TODOS')}${filtros.busqueda ? ` &nbsp;|&nbsp; Búsqueda: "${escapeHtml(filtros.busqueda)}"` : ''}</p>
+        <p>Período: ${escapeHtml(fechaDesde)} al ${escapeHtml(fechaHasta)} &nbsp;|&nbsp; Tipo: ${escapeHtml(filtros.filtroTipo || 'TODOS')} &nbsp;|&nbsp; Estatus: ${escapeHtml(filtros.filtroEstatus || 'TODOS')}${filtros.busqueda ? ` &nbsp;|&nbsp; Búsqueda: "${escapeHtml(filtros.busqueda)}"` : ''}</p>
       </div>
       ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" class="logo" alt="Bluher" />` : ''}
     </div>
@@ -361,21 +502,9 @@ import {
       </div>
     </div>
   
-    <table>
-      <thead>
-        <tr>
-          <th style="width:4%; text-align:center;">#</th>
-          <th style="width:15%;">Fecha / Responsable</th>
-          <th style="width:17%;">Operación / Estatus</th>
-          <th style="width:18%;">Origen / Destino / Factura</th>
-          <th style="width:39%;">Productos, Faltantes y Observación</th>
-          <th style="width:7%; text-align:center;">Uds</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${rowsHtml || '<tr><td colspan="6" style="text-align:center; padding:24px; color:#64748b;">No hay movimientos registrados para los filtros seleccionados.</td></tr>'}
-      </tbody>
-    </table>
+    <div class="cards-stack">
+      ${cardsHtml || '<div class="empty-state">No hay movimientos registrados para los filtros seleccionados.</div>'}
+    </div>
   
     <div class="footer">
       <div>Total registros exportados: <strong>${filas.length}</strong> &nbsp;|&nbsp; Total unidades movilizadas: <strong>${totalUnidadesGlobal}</strong></div>
