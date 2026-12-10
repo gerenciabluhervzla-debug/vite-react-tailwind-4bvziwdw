@@ -218,7 +218,7 @@ export default function PanelVentas({
       ...prev,
       montoPago: prev.esRegalo ? '0' : (prev.esAbono ? prev.montoPago : finalPagar.toFixed(2)),
       montoObsequios: prev.esRegalo ? (subTotalAntesDeCredito + subObsequios).toFixed(2) : totalReporteObsequios.toFixed(2),
-      moneda: prev.moneda === 'ZELLE' ? 'ZELLE' : 'USD',
+      moneda: ['ZELLE', 'BINANCE', 'VES', 'USD'].includes(prev.moneda) ? prev.moneda : 'USD',
       tasa: prev.tasa || config?.tasaDia
     }));
   }, [formData.carritoObj, formData.carritoObsequiosObj, formData.descuentoPorcentaje, formData.montoCreditoRegalo, formData.tipoDespacho, formData.pagoEnvio, formData.costoEnvio, config?.tasaDia, catalogo, globalDiscountPercent, formData.esRegalo, formData.esAbono, formData.preciosPersonalizados]);
@@ -247,7 +247,7 @@ export default function PanelVentas({
       1. REFERENCIAS MÚLTIPLES: Si el texto tiene varios pagos/referencias (ej. T0275, T2389...), DEBES unirlos todos en el campo "referencia" separando cada uno y mostrando su monto.
       2. DIRECCIÓN: Si el cliente envía un código de agencia (Ej. "1307000 - MRW"), inclúyelo al principio del campo "direccion".
       3. MONTO TOTAL: En "montoPago", coloca la suma total de la venta o el total global indicado.
-      4. MONEDA: Debe ser estrictamente "USD", "VES" o "ZELLE".
+      4. MONEDA: Debe ser estrictamente "USD", "VES", "ZELLE" o "BINANCE".
       5. PAGO ENVÍO: "COD" o "PAGADO". Por defecto usa "COD".
       6. TIPO DE ENVÍO: Si dice "MercadoLibre", esMercadoLibre=true. 
       7. TIPO DESPACHO: "Delivery", "Tienda" o "Nacional".
@@ -288,6 +288,7 @@ export default function PanelVentas({
         if (typeof monedaSanitizada === 'string') {
           const m = monedaSanitizada.toUpperCase();
           if (m.includes('ZELLE')) monedaSanitizada = 'ZELLE';
+          else if (m.includes('BINANCE') || m.includes('USDT')) monedaSanitizada = 'BINANCE';
           else if (m.includes('BS') || m.includes('VES') || m.includes('BOL')) monedaSanitizada = 'VES';
           else monedaSanitizada = 'USD';
         } else {
@@ -297,7 +298,7 @@ export default function PanelVentas({
           ...prev,
           ...result,
           tasa: result.tasa || prev.tasa,
-          moneda: Object.keys(nuevoCarritoObj).length > 0 && monedaSanitizada !== 'ZELLE' ? 'USD' : monedaSanitizada,
+          moneda: Object.keys(nuevoCarritoObj).length > 0 && !['ZELLE', 'BINANCE'].includes(monedaSanitizada) ? 'USD' : monedaSanitizada,
           esMercadoLibre: result.esMercadoLibre || false,
           pagoEnvio: result.pagoEnvio || 'COD',
           tipoDespacho: result.tipoDespacho && ['Nacional', 'Tienda', 'Delivery'].includes(result.tipoDespacho) ? result.tipoDespacho : prev.tipoDespacho,
@@ -395,7 +396,7 @@ export default function PanelVentas({
       descuentoPorcentaje: descuentoPorcentaje || '0',
       costoEnvio: envioNum > 0 ? String(envioNum) : base.costoEnvio,
       pagoEnvio: tipoEnvio === 'nacional' && envioNum > 0 ? 'PAGADO' : base.pagoEnvio,
-      moneda: base.moneda === 'ZELLE' ? 'ZELLE' : 'USD'
+      moneda: ['ZELLE', 'BINANCE', 'VES', 'USD'].includes(base.moneda) ? base.moneda : 'USD'
     });
     setVista('nuevo');
   };
@@ -567,7 +568,7 @@ export default function PanelVentas({
       montoNum += extra;
     }
     let calculo = { usd: 0, ves: 0 };
-    if (formData.moneda === 'ZELLE') {
+    if (formData.moneda === 'ZELLE' || formData.moneda === 'BINANCE') {
       calculo.usd = montoNum;
       calculo.ves = 0;
     } else if (formData.moneda === 'USD') {
@@ -1126,13 +1127,14 @@ export default function PanelVentas({
             )}
 
             <div className={`md:col-span-2 p-8 rounded-3xl shadow-inner grid grid-cols-1 md:grid-cols-4 gap-6 transition-colors ${formData.esRegalo ? 'bg-purple-900/20 border-2 border-purple-500 text-purple-300' : 'bg-[#003366] dark:bg-slate-950 text-white'}`}>
-              <div className="flex flex-col"><InputDark disabled={formData.moneda === 'ZELLE'} type="number" step="0.01" label="Tasa Aplicada (Bs/$)" value={formData.tasa} onChange={(e) => setFormData({ ...formData, tasa: e.target.value })} required placeholder="Ej: 45.20" /></div>
+              <div className="flex flex-col"><InputDark disabled={['ZELLE', 'BINANCE'].includes(formData.moneda)} type="number" step="0.01" label="Tasa Aplicada (Bs/$)" value={formData.tasa} onChange={(e) => setFormData({ ...formData, tasa: e.target.value })} required placeholder="Ej: 45.20" /></div>
               <div className="flex flex-col">
                 <label className="text-[10px] font-black uppercase text-slate-300 mb-1.5 ml-2 transition-colors">Moneda de Pago</label>
                 <select value={formData.moneda} onChange={(e) => setFormData({ ...formData, moneda: e.target.value })} required className={`p-3.5 border-2 rounded-2xl bg-slate-800 outline-none focus:border-sky-400 transition-colors font-bold cursor-pointer shadow-inner ${!formData.moneda ? 'border-amber-500 text-slate-400' : 'border-slate-700 text-white'}`}>
                   <option value="" disabled>Seleccionar...</option>
                   <option value="USD">Dólares (Efectivo / Panamá)</option>
                   <option value="ZELLE">Zelle (USD Directo)</option>
+                  <option value="BINANCE">Binance (USDT Directo)</option>
                   <option value="VES">Bolívares (Pago Móvil / Transf)</option>
                 </select>
               </div>
@@ -1143,9 +1145,11 @@ export default function PanelVentas({
                   <span className="text-xs text-sky-400 font-bold absolute -bottom-5 left-2">
                     {formData.moneda === 'ZELLE'
                       ? 'Pago directo vía Zelle (Sin Bs)'
-                      : formData.moneda === 'USD'
-                        ? `Equivale: Bs. ${((parseFloat(formData.montoPago) || 0) * parseFloat(formData.tasa)).toFixed(2)}`
-                        : `Equivale: $${((parseFloat(formData.montoPago) || 0) / parseFloat(formData.tasa)).toFixed(2)}`
+                      : formData.moneda === 'BINANCE'
+                        ? 'Pago directo vía Binance / USDT (Sin Bs)'
+                        : formData.moneda === 'USD'
+                          ? `Equivale: Bs. ${((parseFloat(formData.montoPago) || 0) * parseFloat(formData.tasa)).toFixed(2)}`
+                          : `Equivale: $${((parseFloat(formData.montoPago) || 0) / parseFloat(formData.tasa)).toFixed(2)}`
                     }
                   </span>
                 )}
@@ -1377,8 +1381,19 @@ export default function PanelVentas({
                                 </div>
                               ) : p.moneda === 'ZELLE' ? (
                                 <div className="bg-purple-50 dark:bg-purple-900/20 p-3 rounded-xl border border-purple-200 dark:border-purple-800/50">
-                                  <div className="text-[10px] font-black text-purple-600 dark:text-purple-400 uppercase tracking-widest mb-1">ZELLE</div>
+                                  <div className="text-[10px] font-black text-purple-600 dark:text-purple-400 uppercase tracking-widest mb-1 flex items-center gap-1.5">
+                                    ZELLE
+                                    {p.pagoHibrido && <span className="bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300 px-1.5 py-0.5 rounded text-[9px]">HÍBRIDO</span>}
+                                  </div>
                                   <div className="font-black text-purple-800 dark:text-purple-300 text-xl">${(p.montoUsd || 0).toFixed(2)}</div>
+                                </div>
+                              ) : p.moneda === 'BINANCE' ? (
+                                <div className="bg-amber-50 dark:bg-amber-900/20 p-3 rounded-xl border border-amber-200 dark:border-amber-800/50">
+                                  <div className="text-[10px] font-black text-amber-600 dark:text-amber-400 uppercase tracking-widest mb-1 flex items-center gap-1.5">
+                                    BINANCE (USDT)
+                                    {p.pagoHibrido && <span className="bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300 px-1.5 py-0.5 rounded text-[9px]">HÍBRIDO</span>}
+                                  </div>
+                                  <div className="font-black text-amber-800 dark:text-amber-300 text-xl">${(p.montoUsd || 0).toFixed(2)}</div>
                                 </div>
                               ) : (
                                 <>
@@ -1590,7 +1605,7 @@ export default function PanelVentas({
               productos: prev.productos ? `${prev.productos}\n${lineaTexto}` : lineaTexto,
               carritoObj: nuevoCarritoObj,
               carritoObsequiosObj: nuevoCarritoObsequios,
-              moneda: prev.moneda === 'ZELLE' ? 'ZELLE' : 'USD'
+              moneda: ['ZELLE', 'BINANCE', 'VES', 'USD'].includes(prev.moneda) ? prev.moneda : 'USD'
             };
           });
           setIsCatalogOpen(false);

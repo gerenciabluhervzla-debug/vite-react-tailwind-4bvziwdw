@@ -13,6 +13,7 @@ import {
   calcularVentasPorAsesora,
   generarHtmlReportePdf
 } from '../utils/reportePdf';
+import { analizarPagoPedido } from '../utils/pagos';
 
 export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
   const [rangoRango, setRangoRango] = useState('hoy');
@@ -135,7 +136,7 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
        }
 
        if (isNaN(totalOriginal) || totalOriginal < 0) totalOriginal = 0;
-       const pagoInicial = parseFloat(c.montoUsd) || 0;
+       const pagoInicial = analizarPagoPedido(c).basePagadaUsd;
 
        return {
           ...c,
@@ -151,7 +152,7 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
     const pagosPorCliente = {};
     abonos.forEach(a => {
        const key = (a.clienteNombre || '').toLowerCase().trim();
-       pagosPorCliente[key] = (pagosPorCliente[key] || 0) + (parseFloat(a.montoUsd) || 0);
+       pagosPorCliente[key] = (pagosPorCliente[key] || 0) + analizarPagoPedido(a).basePagadaUsd;
     });
 
     // 4. Aplicamos los abonos a las consignaciones (desde la más vieja a la más nueva)
@@ -761,6 +762,13 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
                <div className="relative z-10">
                  <div className="text-[10px] uppercase font-black tracking-widest text-slate-400 mb-1">Total General Bruto ($)</div>
                  <div className="text-3xl lg:text-4xl font-black">${metricas.totalBrutoGeneralUsd.toFixed(2)}</div>
+                 {(metricas.totalRecargoTdcUsd > 0 || metricas.totalSobrantesUsd > 0 || metricas.totalFaltantesUsd > 0) && (
+                   <div className="text-[10px] font-bold mt-2 pt-2 border-t border-slate-700/80 text-slate-300 flex flex-wrap gap-x-2 gap-y-0.5">
+                     {metricas.totalRecargoTdcUsd > 0 && <span className="text-orange-300">TDC +15%: +${metricas.totalRecargoTdcUsd.toFixed(2)}</span>}
+                     {metricas.totalSobrantesUsd > 0 && <span className="text-purple-300">Sob: +${metricas.totalSobrantesUsd.toFixed(2)}</span>}
+                     {metricas.totalFaltantesUsd > 0 && <span className="text-red-300">Falt: -${metricas.totalFaltantesUsd.toFixed(2)}</span>}
+                   </div>
+                 )}
                </div>
                <DollarSign size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
             </div>
@@ -781,6 +789,9 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
                <div className="relative z-10">
                  <div className="text-[10px] uppercase font-black tracking-widest opacity-80 text-emerald-200 mb-1">Ventas Netas (Solo Productos) ($)</div>
                  <div className="text-3xl lg:text-4xl font-black">${metricas.totalNetoProductosUsd.toFixed(2)}</div>
+                 <div className="text-[10px] font-bold mt-2 pt-2 border-t border-emerald-500/50 text-emerald-100/90">
+                   Solo mercancía (sin envíos, recargo TDC ni diferencias)
+                 </div>
                </div>
                <TrendingUp size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
             </div>
@@ -824,96 +835,140 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
 
       {/* MÉTRICAS SECUNDARIAS E INGRESOS POR ABONOS */}
       {(verDinero || verTotalInventario) && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-           {verDinero && (
-              <>
-                 <div className="bg-emerald-50 text-emerald-900 p-5 rounded-2xl shadow-sm border-b-4 border-emerald-300 relative overflow-hidden">
-                     <div className="text-[10px] uppercase font-black tracking-widest opacity-70 mb-1">Caja Física Dólares ($)</div>
-                     <div className="text-2xl font-black">${(metricas.totalEfectivoTienda - metricas.totalVueltosDados).toFixed(2)}</div>
-                     <div className="text-[11px] font-bold mt-2 opacity-80">
-                         Entró: ${metricas.totalEfectivoTienda.toFixed(2)} <br/> 
-                         Salió (Vueltos): ${metricas.totalVueltosDados.toFixed(2)}
-                     </div>
-                 </div>
-                 
-                 <div className="bg-teal-50 text-teal-900 p-5 rounded-2xl shadow-sm border-b-4 border-teal-300 relative overflow-hidden">
-                     <div className="text-[10px] uppercase font-black tracking-widest opacity-70 mb-1">Caja Física Bolívares (Bs)</div>
-                     <div className="text-2xl font-black">Bs. {metricas.totalEfectivoBs.toLocaleString('es-VE', {minimumFractionDigits: 2})}</div>
-                     <div className="text-[11px] font-bold mt-2 opacity-80">
-                         Todo en gaveta (Los vueltos se dan digital)
-                     </div>
-                 </div>
-
-                 <div className="bg-indigo-50 text-indigo-900 p-5 rounded-2xl shadow-sm border-b-4 border-indigo-300 relative overflow-hidden">
-                     <div className="text-[10px] uppercase font-black tracking-widest opacity-70 mb-1">Punto de Venta y TDC (Bs)</div>
-                     <div className="text-2xl font-black">Bs. {(metricas.totalPuntoTiendaBs + metricas.totalTarjetaCreditoBs).toLocaleString('es-VE', {minimumFractionDigits: 2})}</div>
-                     <div className="text-[11px] font-bold mt-2 opacity-80">
-                         Punto normal: Bs. {metricas.totalPuntoTiendaBs.toLocaleString('es-VE', {minimumFractionDigits: 2})} <br/> 
-                         Tarjeta (+15%): Bs. {metricas.totalTarjetaCreditoBs.toLocaleString('es-VE', {minimumFractionDigits: 2})}
-                         <span className="text-indigo-700 mt-1 block">En USD: ${metricas.totalPuntosTDCUsd.toFixed(2)}</span>
-                     </div>
-                 </div>
-              </>
-           )}
-
-           {verDinero && (
-             <>
-               <div className="bg-purple-800 text-white p-6 rounded-[2rem] shadow-md flex flex-col justify-center border-b-4 border-purple-950 relative overflow-hidden">
-                  <div className="relative z-10">
-                    <div className="text-[10px] uppercase font-black tracking-widest opacity-80 text-purple-200 mb-1">Pagos ZELLE ($)</div>
-                    <div className="text-2xl lg:text-3xl font-black">${metricas.ventasZelle.toFixed(2)}</div>
-                  </div>
-                  <DollarSign size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
+        <div className="space-y-6">
+          {verDinero && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+               <div className="bg-emerald-50 text-emerald-900 p-5 rounded-2xl shadow-sm border-b-4 border-emerald-300 relative overflow-hidden">
+                   <div className="text-[10px] uppercase font-black tracking-widest opacity-70 mb-1">Caja Física Dólares ($)</div>
+                   <div className="text-2xl font-black">${(metricas.totalEfectivoTienda - metricas.totalVueltosDados).toFixed(2)}</div>
+                   <div className="text-[11px] font-bold mt-2 opacity-80">
+                       Entró: ${metricas.totalEfectivoTienda.toFixed(2)} <br/> 
+                       Salió (Vueltos): ${metricas.totalVueltosDados.toFixed(2)}
+                   </div>
                </div>
                
-               <div className="bg-blue-50 text-blue-900 p-6 rounded-[2rem] shadow-sm flex flex-col justify-center border-b-4 border-blue-300 relative overflow-hidden">
-                  <div className="relative z-10">
-                    <div className="text-[10px] uppercase font-black tracking-widest opacity-70 mb-1">Transferencia o Pago Móvil</div>
-                    <div className="text-xl lg:text-2xl font-black">${metricas.transfPagoMovilUsd.toFixed(2)}</div>
-                    <div className="text-[11px] font-bold mt-2 text-blue-700">
-                        En Bs: Bs. {metricas.transfPagoMovilBs.toLocaleString('es-VE', {minimumFractionDigits: 2})}<br/>
-                        (Excluye Efectivo, Punto y TDC)
-                    </div>
-                  </div>
-                  <Wallet size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
+               <div className="bg-teal-50 text-teal-900 p-5 rounded-2xl shadow-sm border-b-4 border-teal-300 relative overflow-hidden">
+                   <div className="text-[10px] uppercase font-black tracking-widest opacity-70 mb-1">Caja Física Bolívares (Bs)</div>
+                   <div className="text-2xl font-black">Bs. {metricas.totalEfectivoBs.toLocaleString('es-VE', {minimumFractionDigits: 2})}</div>
+                   <div className="text-[11px] font-bold mt-2 opacity-80">
+                       Todo en gaveta (Los vueltos se dan digital)
+                   </div>
                </div>
 
-               <div className="bg-slate-100 text-slate-800 p-6 rounded-[2rem] shadow-sm flex flex-col justify-center border-b-4 border-slate-300 relative overflow-hidden">
-                  <div className="relative z-10">
-                    <div className="text-[10px] uppercase font-black tracking-widest opacity-70 mb-1">Ingresos en Bs Netos</div>
-                    <div className="text-xl lg:text-2xl font-black">Bs. {metricas.ventasVES.toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</div>
-                    <div className="text-[11px] font-bold mt-2 text-slate-500">
-                        Bruto ingresado: Bs. {metricas.ventasVES.toLocaleString('es-VE', {minimumFractionDigits: 2})} <br/>
-                        Salió en Vueltos (Pago Móvil): Bs. {metricas.totalVueltosBs.toLocaleString('es-VE', {minimumFractionDigits: 2})}
-                    </div>
-                  </div>
-                  <TrendingUp size={80} className="absolute -right-4 -bottom-4 opacity-5"/>
+               <div className="bg-indigo-50 text-indigo-900 p-5 rounded-2xl shadow-sm border-b-4 border-indigo-300 relative overflow-hidden">
+                   <div className="text-[10px] uppercase font-black tracking-widest opacity-70 mb-1">Punto de Venta y TDC (Bs)</div>
+                   <div className="text-2xl font-black">Bs. {(metricas.totalPuntoTiendaBs + metricas.totalTarjetaCreditoBs).toLocaleString('es-VE', {minimumFractionDigits: 2})}</div>
+                   <div className="text-[11px] font-bold mt-2 opacity-80">
+                       Punto normal: Bs. {metricas.totalPuntoTiendaBs.toLocaleString('es-VE', {minimumFractionDigits: 2})} <br/> 
+                       Tarjeta (+15%): Bs. {metricas.totalTarjetaCreditoBs.toLocaleString('es-VE', {minimumFractionDigits: 2})}
+                       {metricas.totalRecargoTdcBs > 0 && (
+                         <span className="text-orange-700 block">
+                           Recargo 15%: Bs. {metricas.totalRecargoTdcBs.toLocaleString('es-VE', {minimumFractionDigits: 2})} (${metricas.totalRecargoTdcUsd.toFixed(2)})
+                         </span>
+                       )}
+                       <span className="text-indigo-700 mt-1 block">En USD: ${metricas.totalPuntosTDCUsd.toFixed(2)}</span>
+                   </div>
                </div>
-               
-               {/* CUADRO: INGRESOS POR ABONOS */}
-               <div className="bg-sky-600 text-white p-6 rounded-[2rem] shadow-md flex flex-col justify-center border-b-4 border-sky-800 relative overflow-hidden md:col-span-3">
-                  <div className="relative z-10">
-                    <div className="text-[10px] uppercase font-black tracking-widest opacity-80 text-sky-200 mb-1">Pagos Recibidos por Consignaciones ($)</div>
-                    <div className="text-2xl lg:text-3xl font-black">${totalIngresosConsignacionesUsd.toFixed(2)}</div>
-                    <div className="text-[11px] font-bold mt-2 text-sky-100">
-                        Abonos y pagos recaudados en el rango de fechas seleccionado.
-                    </div>
-                  </div>
-                  <Briefcase size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
-               </div>
-             </>
-           )}
+            </div>
+          )}
 
-           {verTotalInventario && (
-             <div className="bg-slate-900 text-white p-6 rounded-[2rem] shadow-sm flex flex-col justify-center border-b-4 border-slate-950 relative overflow-hidden col-span-full">
-                <div className="relative z-10">
-                  <div className="text-[10px] uppercase font-black tracking-widest text-slate-400 mb-1">Inventario Físico Restante Auditado ($)</div>
-                  <div className="text-2xl lg:text-3xl font-black">${totalValInventario.toFixed(2)}</div>
-                  <p className="text-[10px] text-slate-500 mt-1 font-semibold">* Suma base (Recepcion + Envios) descontando el total bruto de productos vendidos u obsequiados sin distorsión de ofertas.</p>
+          {verDinero && (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
+              <div className="bg-purple-800 text-white p-6 rounded-[2rem] shadow-md flex flex-col justify-center border-b-4 border-purple-950 relative overflow-hidden">
+                 <div className="relative z-10">
+                   <div className="text-[10px] uppercase font-black tracking-widest opacity-80 text-purple-200 mb-1">Pagos ZELLE ($)</div>
+                   <div className="text-2xl lg:text-3xl font-black">${metricas.ventasZelle.toFixed(2)}</div>
+                 </div>
+                 <DollarSign size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
+              </div>
+
+              <div className="bg-amber-600 text-white p-6 rounded-[2rem] shadow-md flex flex-col justify-center border-b-4 border-amber-800 relative overflow-hidden">
+                 <div className="relative z-10">
+                   <div className="text-[10px] uppercase font-black tracking-widest opacity-90 text-amber-100 mb-1">Pagos BINANCE (USDT)</div>
+                   <div className="text-2xl lg:text-3xl font-black">${(metricas.ventasBinance || 0).toFixed(2)}</div>
+                 </div>
+                 <DollarSign size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
+              </div>
+              
+              <div className="bg-blue-50 text-blue-900 p-6 rounded-[2rem] shadow-sm flex flex-col justify-center border-b-4 border-blue-300 relative overflow-hidden">
+                 <div className="relative z-10">
+                   <div className="text-[10px] uppercase font-black tracking-widest opacity-70 mb-1">Transferencia o Pago Móvil</div>
+                   <div className="text-xl lg:text-2xl font-black">${metricas.transfPagoMovilUsd.toFixed(2)}</div>
+                   <div className="text-[11px] font-bold mt-2 text-blue-700">
+                       En Bs: Bs. {metricas.transfPagoMovilBs.toLocaleString('es-VE', {minimumFractionDigits: 2})}
+                       {metricas.totalVueltosBs > 0 && (
+                         <><br/>Neto tras vueltos: Bs. {(metricas.transfPagoMovilBs - metricas.totalVueltosBs).toLocaleString('es-VE', {minimumFractionDigits: 2})}</>
+                       )}
+                       <br/>(Excluye Efectivo, Punto y TDC)
+                   </div>
+                 </div>
+                 <Wallet size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
+              </div>
+
+              <div className="bg-slate-100 text-slate-800 p-6 rounded-[2rem] shadow-sm flex flex-col justify-center border-b-4 border-slate-300 relative overflow-hidden">
+                 <div className="relative z-10">
+                   <div className="text-[10px] uppercase font-black tracking-widest opacity-70 mb-1">Ingresos en Bs Netos</div>
+                   <div className="text-xl lg:text-2xl font-black">Bs. {(metricas.ventasVESNeto ?? (metricas.ventasVES - metricas.totalVueltosBs)).toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</div>
+                   <div className="text-[11px] font-bold mt-2 text-slate-500">
+                       Bruto ingresado: Bs. {metricas.ventasVES.toLocaleString('es-VE', {minimumFractionDigits: 2})} <br/>
+                       Salió en Vueltos (Pago Móvil): Bs. {metricas.totalVueltosBs.toLocaleString('es-VE', {minimumFractionDigits: 2})}
+                   </div>
+                 </div>
+                 <TrendingUp size={80} className="absolute -right-4 -bottom-4 opacity-5"/>
+              </div>
+            </div>
+          )}
+
+          {verDinero && (
+            <div className="bg-amber-50/90 dark:bg-amber-950/30 p-6 rounded-[2rem] border-2 border-amber-200 dark:border-amber-800/70 shadow-sm flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+              <div>
+                <div className="text-[10px] uppercase font-black tracking-widest text-amber-800 dark:text-amber-300 mb-1">
+                  Desglose de Recargos TDC (+15%) y Diferencias (Sumados al Total General Bruto)
                 </div>
-                <Archive size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
-             </div>
-           )}
+                <div className="flex flex-wrap gap-3 mt-2 text-xs font-black">
+                  <span className="bg-orange-100 dark:bg-orange-900/40 text-orange-800 dark:text-orange-300 px-3 py-1.5 rounded-xl border border-orange-200 dark:border-orange-800">
+                    Recargo TDC (+15%): +${(metricas.totalRecargoTdcUsd || 0).toFixed(2)} (Bs. {(metricas.totalRecargoTdcBs || 0).toLocaleString('es-VE', {minimumFractionDigits: 2})})
+                  </span>
+                  <span className="bg-purple-100 dark:bg-purple-900/40 text-purple-800 dark:text-purple-300 px-3 py-1.5 rounded-xl border border-purple-200 dark:border-purple-800">
+                    Sobrantes: +${(metricas.totalSobrantesUsd || 0).toFixed(2)}
+                  </span>
+                  <span className="bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-300 px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-800">
+                    Faltantes: -${(metricas.totalFaltantesUsd || 0).toFixed(2)}
+                  </span>
+                </div>
+              </div>
+              <div className="bg-white dark:bg-slate-900 px-5 py-3 rounded-2xl border border-amber-200 dark:border-amber-800 text-left lg:text-right shrink-0 w-full lg:w-auto">
+                <div className="text-[10px] font-black uppercase tracking-widest text-slate-500">Ajuste Neto al Total</div>
+                <div className={`text-2xl font-black ${(metricas.ajusteNetoDiferenciasUsd || 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                  {(metricas.ajusteNetoDiferenciasUsd || 0) >= 0 ? '+' : '-'}${Math.abs(metricas.ajusteNetoDiferenciasUsd || 0).toFixed(2)}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {verDinero && (
+            <div className="bg-sky-600 text-white p-6 rounded-[2rem] shadow-md flex flex-col justify-center border-b-4 border-sky-800 relative overflow-hidden">
+               <div className="relative z-10">
+                 <div className="text-[10px] uppercase font-black tracking-widest opacity-80 text-sky-200 mb-1">Pagos Recibidos por Consignaciones ($)</div>
+                 <div className="text-2xl lg:text-3xl font-black">${totalIngresosConsignacionesUsd.toFixed(2)}</div>
+                 <div className="text-[11px] font-bold mt-2 text-sky-100">
+                     Abonos y pagos recaudados en el rango de fechas seleccionado.
+                 </div>
+               </div>
+               <Briefcase size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
+            </div>
+          )}
+
+          {verTotalInventario && (
+            <div className="bg-slate-900 text-white p-6 rounded-[2rem] shadow-sm flex flex-col justify-center border-b-4 border-slate-950 relative overflow-hidden">
+               <div className="relative z-10">
+                 <div className="text-[10px] uppercase font-black tracking-widest text-slate-400 mb-1">Inventario Físico Restante Auditado ($)</div>
+                 <div className="text-2xl lg:text-3xl font-black">${totalValInventario.toFixed(2)}</div>
+                 <p className="text-[10px] text-slate-500 mt-1 font-semibold">* Suma base (Recepcion + Envios) descontando el total bruto de productos vendidos u obsequiados sin distorsión de ofertas.</p>
+               </div>
+               <Archive size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
+            </div>
+          )}
         </div>
       )}
 
@@ -1071,9 +1126,12 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
                                <div className="flex flex-col xl:flex-row justify-between xl:items-center gap-3">
                                   <span className="font-black text-lg text-sky-800 dark:text-sky-300 uppercase tracking-tighter">{asesora.nombre}</span>
                                   
-                                  <div className="flex flex-wrap gap-4 text-xs font-bold text-slate-600 dark:text-slate-300">
+                                  <div className="flex flex-wrap gap-3 text-xs font-bold text-slate-600 dark:text-slate-300">
                                      <div className="bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 px-3 py-1.5 rounded-lg border border-purple-200 dark:border-purple-800/50 shadow-sm flex flex-col justify-center">
                                         <span>Zelle: ${asesora.totalZelle.toFixed(2)}</span>
+                                     </div>
+                                     <div className="bg-amber-50 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 px-3 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800/50 shadow-sm flex flex-col justify-center">
+                                        <span>Binance: ${(asesora.totalBinance || 0).toFixed(2)}</span>
                                      </div>
                                      <div className="bg-white dark:bg-slate-800 px-3 py-1.5 rounded-lg border dark:border-slate-700 shadow-sm flex flex-col gap-0.5">
                                         <div>Bolívares / Efectivo: <span className="text-slate-900 dark:text-white">${asesora.totalUsd.toFixed(2)}</span></div>
@@ -1081,7 +1139,7 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
                                      </div>
                                      <div className="bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800/50 shadow-sm flex flex-col gap-0.5">
                                         <div>Bs. {asesora.totalVes.toLocaleString('es-VE', {minimumFractionDigits:2})}</div>
-                                        <div className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">Sin envíos: Bs. ${(asesora.totalVes - asesora.enviosVes).toLocaleString('es-VE', {minimumFractionDigits:2})}</div>
+                                        <div className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">Sin envíos: Bs. {(asesora.totalVes - asesora.enviosVes).toLocaleString('es-VE', {minimumFractionDigits:2})}</div>
                                      </div>
                                   </div>
                                </div>
@@ -1103,17 +1161,47 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
                                <td className="p-4">
                                   <div className="font-bold text-slate-800 dark:text-slate-200">{c.nombre}</div>
                                   <div className="text-xs text-slate-500 font-medium">{c.telefono}</div>
+                                  {c.etiquetasPago?.length > 0 && (
+                                    <div className="flex flex-wrap gap-1 mt-1.5">
+                                      {c.etiquetasPago.map((tag, idxTag) => (
+                                        <span key={idxTag} className="text-[9px] font-bold bg-teal-50 dark:bg-teal-900/30 text-teal-800 dark:text-teal-300 px-1.5 py-0.5 rounded border border-teal-200 dark:border-teal-800">
+                                          {tag}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
                                </td>
                                <td className="p-4 text-right flex flex-col items-end gap-0.5 justify-center">
                                   <div>
-                                     <span className={`font-black text-base ${c.moneda==='ZELLE' ? 'text-purple-600 dark:text-purple-400' : 'text-slate-800 dark:text-slate-200'}`}>
+                                     <span className={`font-black text-base ${c.esHibrido ? 'text-teal-700 dark:text-teal-400' : c.moneda==='ZELLE' ? 'text-purple-600 dark:text-purple-400' : c.moneda==='BINANCE' ? 'text-amber-700 dark:text-amber-400' : 'text-slate-800 dark:text-slate-200'}`}>
                                         ${c.montoUsd.toFixed(2)}
                                      </span>
-                                     {c.moneda === 'ZELLE' && <span className="ml-2 text-[9px] bg-purple-100 text-purple-700 dark:bg-purple-900/50 px-1.5 py-0.5 rounded font-black border border-purple-200 dark:border-purple-800">ZELLE</span>}
+                                     {c.esHibrido ? (
+                                       <span className="ml-2 text-[9px] bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300 px-1.5 py-0.5 rounded font-black border border-teal-200 dark:border-teal-800">HÍBRIDO</span>
+                                     ) : c.moneda === 'ZELLE' ? (
+                                       <span className="ml-2 text-[9px] bg-purple-100 text-purple-700 dark:bg-purple-900/50 px-1.5 py-0.5 rounded font-black border border-purple-200 dark:border-purple-800">ZELLE</span>
+                                     ) : c.moneda === 'BINANCE' ? (
+                                       <span className="ml-2 text-[9px] bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300 px-1.5 py-0.5 rounded font-black border border-amber-200 dark:border-amber-800">BINANCE</span>
+                                     ) : null}
                                   </div>
                                   <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                                     {c.moneda === 'ZELLE' ? '-' : `Bs. ${c.montoVes.toLocaleString('es-VE', {minimumFractionDigits:2})}`}
+                                     {!c.esHibrido && (c.moneda === 'ZELLE' || c.moneda === 'BINANCE') && c.montoVes <= 0 ? '-' : `Bs. ${c.montoVes.toLocaleString('es-VE', {minimumFractionDigits:2})}`}
                                   </div>
+                                  {c.recargoTdcUsd > 0 && (
+                                     <div className="text-[9px] font-bold text-orange-700 dark:text-orange-300 uppercase tracking-widest bg-orange-50 dark:bg-orange-900/30 px-2 py-0.5 rounded border border-orange-200 dark:border-orange-800/50 w-max mt-0.5">
+                                        TDC +15%: +${c.recargoTdcUsd.toFixed(2)}
+                                     </div>
+                                  )}
+                                  {c.sobranteUsd > 0 && (
+                                     <div className="text-[9px] font-bold text-purple-700 dark:text-purple-300 uppercase tracking-widest bg-purple-50 dark:bg-purple-900/30 px-2 py-0.5 rounded border border-purple-200 dark:border-purple-800/50 w-max mt-0.5">
+                                        + Sobrante: ${c.sobranteUsd.toFixed(2)}
+                                     </div>
+                                  )}
+                                  {c.faltanteUsd > 0 && (
+                                     <div className="text-[9px] font-bold text-red-700 dark:text-red-300 uppercase tracking-widest bg-red-50 dark:bg-red-900/30 px-2 py-0.5 rounded border border-red-200 dark:border-red-800/50 w-max mt-0.5">
+                                        - Faltante: ${c.faltanteUsd.toFixed(2)}
+                                     </div>
+                                  )}
                                   {c.costoEnvio > 0 && (
                                      <div className="text-[9px] font-bold text-orange-600 dark:text-orange-400 uppercase tracking-widest bg-orange-50 dark:bg-orange-900/30 px-2 py-0.5 rounded border border-orange-200 dark:border-orange-800/50 w-max mt-1">
                                         Incluye Envío: ${c.costoEnvio.toFixed(2)}

@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Store, Bike, Package, Printer, Camera, CheckCircle, Search, Loader2, ClipboardCheck, ShieldCheck, CheckSquare, Save, FileSpreadsheet, Download, FileOutput, AlertTriangle, MessageSquare, Eye, X } from 'lucide-react';
-import { updateDoc, doc, addDoc, collection, getDocs, query, orderBy, onSnapshot, setDoc } from 'firebase/firestore';
+import { updateDoc, doc, addDoc, collection, getDocs, query, orderBy, onSnapshot, setDoc, deleteField } from 'firebase/firestore';
 import { URL_GOOGLE_SCRIPT } from '../config/firebase';
 import { compressImage } from '../utils/image';
 import { BRAND_LOGO, ROLES } from '../config/constants';
@@ -246,6 +246,18 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
        loggear('PAQUETE_ENTREGADO', `Recepción procesó la entrega de: ${pedido.clienteNombre}`);
        } catch(e) { console.error(e); }
     });
+  };
+
+  const devolverAPorEntregar = async (pedido) => {
+    dialogs.confirm(`¿Deseas devolver el pedido de ${pedido.clienteNombre} al estado "Validado" (Pendiente de entrega) para poder corregirlo?`, async () => {
+      try {
+        await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'pedidos', pedido.id), {
+          status: 'Validado',
+          fechaEntregaFisica: deleteField()
+        });
+        loggear('ENTREGA_REVERTIDA_RECEPCION', `Recepción devolvió a Validado el pedido de: ${pedido.clienteNombre}`);
+      } catch (e) { console.error(e); }
+    }, "Corregir Entrega");
   };
 
   const cargarCierres = async () => {
@@ -551,7 +563,14 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
 
         <div className="mt-auto pt-3 border-t border-slate-200 dark:border-slate-700 flex flex-col gap-2.5">
            {p.status === 'Despachado' ? (
-              <div className="bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 font-black text-xs uppercase py-2.5 rounded-xl flex justify-center items-center gap-2 border border-emerald-200 dark:border-emerald-800/50"><CheckCircle size={15}/> Entregado</div>
+              <div className="flex flex-col gap-2">
+                <div className="bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 font-black text-xs uppercase py-2.5 rounded-xl flex justify-center items-center gap-2 border border-emerald-200 dark:border-emerald-800/50"><CheckCircle size={15}/> Entregado</div>
+                {[ROLES.ADMIN, ROLES.ADMINISTRACION, ROLES.DESPACHO].includes(perfil?.role) && (
+                  <button onClick={() => devolverAPorEntregar(p)} className="text-slate-500 hover:text-sky-600 dark:text-slate-400 dark:hover:text-sky-400 text-[11px] font-bold underline decoration-slate-300 transition-colors py-1">
+                    Corregir (Devolver a Pendiente Entrega)
+                  </button>
+                )}
+              </div>
            ) : (
               <>
                 <div className="grid grid-cols-2 gap-2">
