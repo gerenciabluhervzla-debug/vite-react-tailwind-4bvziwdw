@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Calendar, FileDown, Search, Loader2, CheckCircle, SlidersHorizontal, Package, Store, TrendingUp, ArrowRightLeft, TrendingDown } from 'lucide-react';
 import { setDoc, doc, getDoc } from 'firebase/firestore';
+import { obtenerEventosStockMovimiento } from '../../utils/movimientos';
 
 export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db, appId, loggear, dialogs, puedeEditar }) {
   const getHoyISO = () => {
@@ -22,8 +23,8 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
     
     lista.forEach(i => {
        map[i.key] = {
-         envios: { ingresos: 0, trasladosOut: 0, ventas: 0, salidas: 0 },
-         recepcion: { trasladosIn: 0, ventas: 0, salidas: 0 }
+         envios: { ingresos: 0, trasladosIn: 0, trasladosOut: 0, ventas: 0, salidas: 0 },
+         recepcion: { trasladosIn: 0, trasladosOut: 0, ventas: 0, salidas: 0 }
        };
     });
 
@@ -40,32 +41,30 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
        }
     });
 
-    movimientos?.forEach(m => {
-       const isToday = m.fecha === fechaConsulta || m.fecha === hoyDDMMFormat || new Date(m.fechaCreacion || Date.now()).toISOString().split('T')[0] === fechaConsulta;
-       if (isToday) {
-          const type = (m.tipo || '').toUpperCase();
-          const itemsObj = m.carritoObj || m.items || {};
-          const origen = m.origen || 'envios';
+    const startTs = new Date(`${fechaConsulta}T00:00:00-04:00`).getTime();
+    const endTs = startTs + 86400000;
 
-          Object.entries(itemsObj).forEach(([key, qty]) => {
-             if (map[key]) {
-                if (type === 'INGRESO') {
-                   map[key].envios.ingresos += qty;
-                }
-                if (type === 'TRANSFERENCIA' || type.includes('TRASLADO')) {
-                   map[key].envios.trasladosOut += qty;
-                   // CORRECCIÓN
-                   if (m.status === 'COMPLETADO') {
-                       map[key].recepcion.trasladosIn += qty;
-                   }
-                }
-                if (type === 'SALIDA' && m.status === 'COMPLETADO') {
-                   if (origen === 'recepcion') map[key].recepcion.salidas += qty;
-                   else map[key].envios.salidas += qty;
-                }
+    movimientos?.forEach(m => {
+       obtenerEventosStockMovimiento(m).forEach(ev => {
+          const isToday = ev.ts > 0
+             ? (ev.ts >= startTs && ev.ts < endTs)
+             : (m.fecha === fechaConsulta || m.fecha === hoyDDMMFormat);
+          if (!isToday) return;
+
+          Object.entries(ev.items).forEach(([key, qty]) => {
+             if (!map[key]) return;
+             if (ev.almacen === 'envios') {
+                if (ev.categoria === 'ingreso') map[key].envios.ingresos += qty;
+                else if (ev.categoria === 'traslado_in') map[key].envios.trasladosIn += qty;
+                else if (ev.categoria === 'traslado_out') map[key].envios.trasladosOut += qty;
+                else if (ev.categoria === 'salida') map[key].envios.salidas += qty;
+             } else if (ev.almacen === 'recepcion') {
+                if (ev.categoria === 'ingreso' || ev.categoria === 'traslado_in') map[key].recepcion.trasladosIn += qty;
+                else if (ev.categoria === 'traslado_out') map[key].recepcion.trasladosOut += qty;
+                else if (ev.categoria === 'salida') map[key].recepcion.salidas += qty;
              }
           });
-       }
+       });
     });
     return map;
   }, [pedidos, movimientos, lista, fechaConsulta]);
@@ -99,8 +98,8 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
              const stockEnviosActual = item.envios || 0;
              const stockRecepcionActual = item.recepcion || 0;
 
-             const inicioEnvios = stockEnviosActual + (m.envios.ventas || 0) + (m.envios.trasladosOut || 0) + (m.envios.salidas || 0) - (m.envios.ingresos || 0);
-             const inicioRecepcion = stockRecepcionActual + (m.recepcion.ventas || 0) + (m.recepcion.salidas || 0) - (m.recepcion.trasladosIn || 0);
+             const inicioEnvios = stockEnviosActual + (m.envios.ventas || 0) + (m.envios.trasladosOut || 0) + (m.envios.salidas || 0) - (m.envios.ingresos || 0) - (m.envios.trasladosIn || 0);
+             const inicioRecepcion = stockRecepcionActual + (m.recepcion.ventas || 0) + (m.recepcion.trasladosOut || 0) + (m.recepcion.salidas || 0) - (m.recepcion.trasladosIn || 0);
 
              return {
                 key: item.key || 'Desconocido', 
@@ -109,6 +108,7 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
                 envios: {
                    inicio: inicioEnvios || 0,
                    ingresos: m.envios.ingresos || 0,
+                   trasladosIn: m.envios.trasladosIn || 0,
                    trasladosOut: m.envios.trasladosOut || 0,
                    ventas: m.envios.ventas || 0,
                    salidas: m.envios.salidas || 0,
@@ -117,6 +117,7 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
                 recepcion: {
                    inicio: inicioRecepcion || 0,
                    trasladosIn: m.recepcion.trasladosIn || 0,
+                   trasladosOut: m.recepcion.trasladosOut || 0,
                    ventas: m.recepcion.ventas || 0,
                    salidas: m.recepcion.salidas || 0,
                    cierre: stockRecepcionActual
@@ -139,13 +140,13 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
              return {
                 key: item.key, nom: item.nom, pres: item.pres,
                 envios: {
-                   inicio: item.envios + m.envios.ventas + m.envios.trasladosOut + m.envios.salidas - m.envios.ingresos,
-                   ingresos: m.envios.ingresos, trasladosOut: m.envios.trasladosOut, ventas: m.envios.ventas, salidas: m.envios.salidas,
+                   inicio: item.envios + m.envios.ventas + m.envios.trasladosOut + m.envios.salidas - m.envios.ingresos - m.envios.trasladosIn,
+                   ingresos: m.envios.ingresos, trasladosIn: m.envios.trasladosIn, trasladosOut: m.envios.trasladosOut, ventas: m.envios.ventas, salidas: m.envios.salidas,
                    cierre: item.envios
                 },
                 recepcion: {
-                   inicio: item.recepcion + m.recepcion.ventas + m.recepcion.salidas - m.recepcion.trasladosIn,
-                   trasladosIn: m.recepcion.trasladosIn, ventas: m.recepcion.ventas, salidas: m.recepcion.salidas,
+                   inicio: item.recepcion + m.recepcion.ventas + m.recepcion.trasladosOut + m.recepcion.salidas - m.recepcion.trasladosIn,
+                   trasladosIn: m.recepcion.trasladosIn, trasladosOut: m.recepcion.trasladosOut, ventas: m.recepcion.ventas, salidas: m.recepcion.salidas,
                    cierre: item.recepcion
                 }
              };
@@ -155,12 +156,19 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
      }
 
      return baseData.map(f => {
-         if (f.envios && f.recepcion) return f; 
+         if (f.envios && f.recepcion) {
+            return {
+               ...f,
+               envios: { trasladosIn: 0, ...f.envios },
+               recepcion: { trasladosOut: 0, ...f.recepcion }
+            };
+         }
          return {
             key: f.key, nom: f.nom, pres: f.pres,
             envios: {
                inicio: f.inicio || 0,
                ingresos: f.ingresos || 0,
+               trasladosIn: 0,
                trasladosOut: f.traslados || 0,
                ventas: f.ventas || 0,
                salidas: f.salidas || 0,
@@ -169,6 +177,7 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
             recepcion: {
                inicio: f.cierreRecep || 0, 
                trasladosIn: f.traslados || 0,
+               trasladosOut: 0,
                ventas: 0,
                salidas: 0,
                cierre: f.cierreRecep || 0
@@ -181,9 +190,9 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
      if (!soloCambios) return dataMostrarAdaptada;
      return dataMostrarAdaptada.filter(f => {
          if (activeTab === 'envios') {
-             return f.envios && (f.envios.ingresos > 0 || f.envios.trasladosOut > 0 || f.envios.ventas > 0 || f.envios.salidas > 0);
+             return f.envios && (f.envios.ingresos > 0 || (f.envios.trasladosIn || 0) > 0 || f.envios.trasladosOut > 0 || f.envios.ventas > 0 || f.envios.salidas > 0);
          } else {
-             return f.recepcion && (f.recepcion.trasladosIn > 0 || f.recepcion.ventas > 0 || f.recepcion.salidas > 0);
+             return f.recepcion && (f.recepcion.trasladosIn > 0 || (f.recepcion.trasladosOut || 0) > 0 || f.recepcion.ventas > 0 || f.recepcion.salidas > 0);
          }
      });
   }, [dataMostrarAdaptada, soloCambios, activeTab]);
@@ -260,6 +269,7 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
                            <th className="p-4 border-b border-slate-200 dark:border-slate-700 print:border-gray-300 font-black">Producto</th>
                            <th className="p-4 border-b border-slate-200 dark:border-slate-700 print:border-gray-300 text-center font-black">Inicio Día</th>
                            <th className="p-4 border-b border-slate-200 dark:border-slate-700 print:border-gray-300 text-center font-black text-emerald-600">Desde Envíos (+)</th>
+                           <th className="p-4 border-b border-slate-200 dark:border-slate-700 print:border-gray-300 text-center font-black text-amber-600">A Envíos (-)</th>
                            <th className="p-4 border-b border-slate-200 dark:border-slate-700 print:border-gray-300 text-center font-black text-fuchsia-600">Ventas (-)</th>
                            <th className="p-4 border-b border-slate-200 dark:border-slate-700 print:border-gray-300 text-center font-black text-orange-600">Daños/Salidas (-)</th>
                            <th className="p-4 border-b border-slate-200 dark:border-slate-700 print:border-gray-300 text-center font-black bg-purple-50 dark:bg-purple-900/10 text-purple-800 print:bg-transparent print:text-black">Cierre Recepción</th>
@@ -272,6 +282,7 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
                         if (!m) return null;
 
                         if (activeTab === 'envios') {
+                           const totalEntradas = (m.ingresos || 0) + (m.trasladosIn || 0);
                            return (
                               <tr key={i} className="border-b border-slate-100 dark:border-slate-700/50 print:border-gray-200">
                                  <td className="p-3">
@@ -279,7 +290,14 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
                                     <div className="text-[9px] font-black text-slate-500 print:text-gray-600 uppercase tracking-widest">{f.pres}</div>
                                  </td>
                                  <td className="p-3 text-center font-black text-slate-400 print:text-gray-500">{m.inicio}</td>
-                                 <td className="p-3 text-center">{m.ingresos > 0 ? <span className="font-bold text-emerald-600 print:text-black flex items-center justify-center gap-1"><TrendingUp size={12} className="print:hidden"/> {m.ingresos}</span> : <span className="text-slate-300">-</span>}</td>
+                                 <td className="p-3 text-center">
+                                    {totalEntradas > 0 ? (
+                                       <div className="flex flex-col items-center">
+                                          <span className="font-bold text-emerald-600 print:text-black flex items-center justify-center gap-1"><TrendingUp size={12} className="print:hidden"/> {totalEntradas}</span>
+                                          {(m.trasladosIn || 0) > 0 && <span className="text-[9px] font-bold text-indigo-500 print:text-gray-600">{m.trasladosIn} de Recep.</span>}
+                                       </div>
+                                    ) : <span className="text-slate-300">-</span>}
+                                 </td>
                                  <td className="p-3 text-center">{m.trasladosOut > 0 ? <span className="font-bold text-amber-600 print:text-black flex items-center justify-center gap-1"><ArrowRightLeft size={12} className="print:hidden"/> {m.trasladosOut}</span> : <span className="text-slate-300">-</span>}</td>
                                  <td className="p-3 text-center">{m.ventas > 0 ? <span className="font-bold text-rose-600 print:text-black flex items-center justify-center gap-1"><TrendingDown size={12} className="print:hidden"/> {m.ventas}</span> : <span className="text-slate-300">-</span>}</td>
                                  <td className="p-3 text-center">{m.salidas > 0 ? <span className="font-bold text-orange-600 print:text-black flex items-center justify-center gap-1"><TrendingDown size={12} className="print:hidden"/> {m.salidas}</span> : <span className="text-slate-300">-</span>}</td>
@@ -296,6 +314,7 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
                               </td>
                               <td className="p-3 text-center font-black text-slate-400 print:text-gray-500">{m.inicio}</td>
                               <td className="p-3 text-center">{m.trasladosIn > 0 ? <span className="font-bold text-emerald-600 print:text-black flex items-center justify-center gap-1"><ArrowRightLeft size={12} className="print:hidden"/> {m.trasladosIn}</span> : <span className="text-slate-300">-</span>}</td>
+                              <td className="p-3 text-center">{(m.trasladosOut || 0) > 0 ? <span className="font-bold text-amber-600 print:text-black flex items-center justify-center gap-1"><ArrowRightLeft size={12} className="print:hidden"/> {m.trasladosOut}</span> : <span className="text-slate-300">-</span>}</td>
                               <td className="p-3 text-center">{m.ventas > 0 ? <span className="font-bold text-fuchsia-600 print:text-black flex items-center justify-center gap-1"><TrendingDown size={12} className="print:hidden"/> {m.ventas}</span> : <span className="text-slate-300">-</span>}</td>
                               <td className="p-3 text-center">{m.salidas > 0 ? <span className="font-bold text-orange-600 print:text-black flex items-center justify-center gap-1"><TrendingDown size={12} className="print:hidden"/> {m.salidas}</span> : <span className="text-slate-300">-</span>}</td>
                               <td className="p-3 text-center font-black bg-purple-50/30 dark:bg-purple-900/5 print:bg-transparent print:text-black text-purple-800 dark:text-purple-400 text-lg">{m.cierre}</td>

@@ -4,6 +4,7 @@ import { updateDoc, doc, addDoc, collection, onSnapshot, query, orderBy, setDoc,
 import { URL_GOOGLE_SCRIPT } from '../config/firebase';
 import { compressImage } from '../utils/image';
 import { ROLES, BRAND_LOGO } from '../config/constants';
+import { obtenerEventosStockMovimiento } from '../utils/movimientos';
 
 export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado, db, appId, loggear, dialogs, perfil, onCambiarFechaDespacho, onCargarPorFecha, onImprimirEtiquetas }) {
   const esAuditor = [ROLES.AUDITORIA, ROLES.ADMIN].includes(perfil?.role);
@@ -215,32 +216,29 @@ export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado,
       }
     });
 
-    // 2. MOVIMIENTOS por ventana de tiempo
+    // 2. MOVIMIENTOS por ventana de tiempo (soporta traspasos bidireccionales y entregas parciales)
     movimientos.forEach(m => {
-      const isTransferencia = m.tipo === 'TRANSFERENCIA';
-      const isIngreso = m.tipo === 'INGRESO';
-      const isSalida = m.tipo === 'SALIDA' && m.status === 'COMPLETADO' && (!m.origen || m.origen === 'envios');
-      if (!isTransferencia && !isIngreso && !isSalida) return;
+      obtenerEventosStockMovimiento(m).forEach(ev => {
+        if (ev.almacen !== 'envios') return;
 
-      if (m.fechaCreacion >= startOfDay && m.fechaCreacion < endOfDay) {
-        // Movimiento DEL día seleccionado
-        if (isTransferencia) {
-          Object.entries(m.items || {}).forEach(([k, qty]) => { if (aggr[k]) aggr[k].recepcion += qty; });
-        } else if (isIngreso) {
-          Object.entries(m.items || {}).forEach(([k, qty]) => { if (aggr[k]) aggr[k].ingresos += qty; });
-        } else {
-          Object.entries(m.items || {}).forEach(([k, qty]) => { if (aggr[k]) aggr[k].salidas += qty; });
+        if (ev.ts >= startOfDay && ev.ts < endOfDay) {
+          // Movimiento DEL día seleccionado
+          Object.entries(ev.items).forEach(([k, qty]) => {
+            if (!aggr[k]) return;
+            if (ev.categoria === 'ingreso' || ev.categoria === 'traslado_in') aggr[k].ingresos += qty;
+            else if (ev.categoria === 'traslado_out') aggr[k].recepcion += qty;
+            else if (ev.categoria === 'salida') aggr[k].salidas += qty;
+          });
+        } else if (!esCierreHoy && ev.ts >= endOfDay) {
+          // Movimiento POSTERIOR al día seleccionado
+          Object.entries(ev.items).forEach(([k, qty]) => {
+            if (!aggr[k]) return;
+            if (ev.categoria === 'ingreso' || ev.categoria === 'traslado_in') aggr[k].ingresosAfter += qty;
+            else if (ev.categoria === 'traslado_out') aggr[k].recepcionAfter += qty;
+            else if (ev.categoria === 'salida') aggr[k].salidasAfter += qty;
+          });
         }
-      } else if (!esCierreHoy && m.fechaCreacion >= endOfDay) {
-        // Movimiento POSTERIOR al día seleccionado
-        if (isTransferencia) {
-          Object.entries(m.items || {}).forEach(([k, qty]) => { if (aggr[k]) aggr[k].recepcionAfter += qty; });
-        } else if (isIngreso) {
-          Object.entries(m.items || {}).forEach(([k, qty]) => { if (aggr[k]) aggr[k].ingresosAfter += qty; });
-        } else {
-          Object.entries(m.items || {}).forEach(([k, qty]) => { if (aggr[k]) aggr[k].salidasAfter += qty; });
-        }
-      }
+      });
     });
 
     // 3. CALCULAR inicioDia y sistemaDia para cada producto

@@ -782,8 +782,27 @@ export default function PanelVentas({
   };
 
   const enviarWhatsApp = (pedido) => {
-    const mensaje = `Hola ${pedido.clienteNombre}, tu pedido Bluher ha sido enviado por *${pedido.courier}*.%0A%0A*Guía:* ${pedido.guia}%0A%0A${pedido.linkGuia ? `Recibo: ${pedido.linkGuia}%0A` : ''}%0A¡Gracias por tu compra!`;
-    let cleanPhone = String(pedido.clienteTelefono).replace(/\D/g, '');
+    const saludo = pedido.courier
+      ? `Hola ${pedido.clienteNombre}, tu pedido Bluher ha sido enviado por *${pedido.courier}*.`
+      : `Hola ${pedido.clienteNombre},`;
+
+    const lineas = [
+      saludo,
+      '',
+      pedido.guia ? `*Guía:* ${pedido.guia}` : null,
+      pedido.linkGuia ? `Recibo: ${pedido.linkGuia}` : null,
+      (pedido.guia || pedido.linkGuia) ? '' : null,
+      '📦✨*Tu envío ya fue realizado*',
+      '📲Por favor, mantente *pendiente del teléfono y en la dirección de entrega.*',
+      '',
+      '⚠️Si la transportadora devuelve el paquete por no atender, el costo de reenvío lo asume el cliente.',
+      '',
+      '🩵 *¡Gracias por tu compra! Estamos a tu orden para futuros pedidos*🙌🏻',
+      'Nos encantaría ver los resultados de tus trabajos✨'
+    ].filter((linea) => linea !== null);
+
+    const mensaje = encodeURIComponent(lineas.join('\n'));
+    let cleanPhone = String(pedido.clienteTelefono || '').replace(/\D/g, '');
 
     if (cleanPhone.startsWith('0')) {
       cleanPhone = cleanPhone.substring(1);

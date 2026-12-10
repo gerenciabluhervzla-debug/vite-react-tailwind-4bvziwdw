@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { AlertTriangle, MessageSquare, TrendingDown, TrendingUp, ArrowRightLeft, Package, Store, Search, Filter } from 'lucide-react';
 import { setDoc, doc } from 'firebase/firestore';
+import { obtenerEventosStockMovimiento } from '../../utils/movimientos';
 
 export default function SubPanelStock({ lista, notas, stock, movimientos, pedidos = [], db, appId, puedeEditar, loggear, dialogs }) {
   const [localStock, setLocalStock] = useState({});
@@ -35,8 +36,8 @@ export default function SubPanelStock({ lista, notas, stock, movimientos, pedido
     
     lista.forEach(i => {
        map[i.key] = { 
-         envios: { ingresos: 0, trasladosOut: 0, ventas: 0, salidas: 0 },
-         recepcion: { trasladosIn: 0, ventas: 0, salidas: 0 }
+         envios: { ingresos: 0, trasladosIn: 0, trasladosOut: 0, ventas: 0, salidas: 0 },
+         recepcion: { trasladosIn: 0, trasladosOut: 0, ventas: 0, salidas: 0 }
        };
     });
 
@@ -85,37 +86,26 @@ export default function SubPanelStock({ lista, notas, stock, movimientos, pedido
        }
     });
 
-    // Movimientos (Transferencias, Ingresos, Salidas) por timestamp del día
-    const startOfDay = new Date(new Date().toLocaleString("en-US", {timeZone: "America/Caracas"}));
-    startOfDay.setHours(0, 0, 0, 0);
-    const endOfDay = startOfDay.getTime() + 86400000;
-    const startTs = startOfDay.getTime();
+    // Movimientos (Transferencias bidireccionales, Ingresos, Salidas) por timestamp del día
+    const startTs = new Date(`${hoyISO}T00:00:00-04:00`).getTime();
+    const endOfDay = startTs + 86400000;
 
     movimientos?.forEach(m => {
-       // Filtrar estrictamente por ventana de tiempo del día de hoy
-       const isToday = m.fechaCreacion >= startTs && m.fechaCreacion < endOfDay;
-       if (!isToday) return;
-
-       const type = (m.tipo || '').toUpperCase();
-       const itemsObj = m.carritoObj || m.items || {};
-       const origen = m.origen ? m.origen.toLowerCase() : 'envios';
-       
-       Object.entries(itemsObj).forEach(([key, qty]) => {
-          if (map[key]) {
-             if (type === 'INGRESO') {
-                map[key].envios.ingresos += qty;
+       obtenerEventosStockMovimiento(m).forEach(ev => {
+          if (ev.ts < startTs || ev.ts >= endOfDay) return;
+          Object.entries(ev.items).forEach(([key, qty]) => {
+             if (!map[key]) return;
+             if (ev.almacen === 'envios') {
+                if (ev.categoria === 'ingreso') map[key].envios.ingresos += qty;
+                else if (ev.categoria === 'traslado_in') map[key].envios.trasladosIn += qty;
+                else if (ev.categoria === 'traslado_out') map[key].envios.trasladosOut += qty;
+                else if (ev.categoria === 'salida') map[key].envios.salidas += qty;
+             } else if (ev.almacen === 'recepcion') {
+                if (ev.categoria === 'ingreso' || ev.categoria === 'traslado_in') map[key].recepcion.trasladosIn += qty;
+                else if (ev.categoria === 'traslado_out') map[key].recepcion.trasladosOut += qty;
+                else if (ev.categoria === 'salida') map[key].recepcion.salidas += qty;
              }
-             if (type === 'TRANSFERENCIA' || type.includes('TRASLADO')) {
-                map[key].envios.trasladosOut += qty;
-                if (m.status === 'COMPLETADO') {
-                   map[key].recepcion.trasladosIn += qty;
-                }
-             }
-             if (type === 'SALIDA' && m.status === 'COMPLETADO') {
-                if (origen === 'recepcion') map[key].recepcion.salidas += qty;
-                else map[key].envios.salidas += qty;
-             }
-          }
+          });
        });
     });
 
@@ -192,7 +182,7 @@ export default function SubPanelStock({ lista, notas, stock, movimientos, pedido
                 <tr className="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-[11px] uppercase tracking-wider">
                   <th className="p-4 border-b dark:border-slate-700 font-black">Producto</th>
                   <th className="p-4 border-b dark:border-slate-700 text-center font-black text-slate-400">Inicio Día</th>
-                  <th className="p-4 border-b dark:border-slate-700 text-center font-black text-emerald-600 dark:text-emerald-400">Ingresos Fábrica (+)</th>
+                  <th className="p-4 border-b dark:border-slate-700 text-center font-black text-emerald-600 dark:text-emerald-400">Ingresos / Entradas (+)</th>
                   <th className="p-4 border-b dark:border-slate-700 text-center font-black text-amber-600 dark:text-amber-400">A Recepción (-)</th>
                   <th className="p-4 border-b dark:border-slate-700 text-center font-black text-rose-600 dark:text-rose-400">Ventas Nacional (-)</th>
                   <th className="p-4 border-b dark:border-slate-700 text-center font-black text-orange-600 dark:text-orange-400">Daños/Salidas (-)</th>
@@ -203,6 +193,7 @@ export default function SubPanelStock({ lista, notas, stock, movimientos, pedido
                   <th className="p-4 border-b dark:border-slate-700 font-black">Producto</th>
                   <th className="p-4 border-b dark:border-slate-700 text-center font-black text-slate-400">Inicio Día</th>
                   <th className="p-4 border-b dark:border-slate-700 text-center font-black text-emerald-600 dark:text-emerald-400">Desde Envíos (+)</th>
+                  <th className="p-4 border-b dark:border-slate-700 text-center font-black text-amber-600 dark:text-amber-400">A Envíos (-)</th>
                   <th className="p-4 border-b dark:border-slate-700 text-center font-black text-fuchsia-600 dark:text-fuchsia-400">Ventas Tienda/Del. (-)</th>
                   <th className="p-4 border-b dark:border-slate-700 text-center font-black text-orange-600 dark:text-orange-400">Daños/Salidas (-)</th>
                   <th className="p-4 border-b dark:border-slate-700 text-center border-l border-slate-200 dark:border-slate-600 bg-purple-100/50 dark:bg-purple-900/30 font-black text-purple-800 dark:text-purple-300">Stock Recepción</th>
@@ -213,13 +204,14 @@ export default function SubPanelStock({ lista, notas, stock, movimientos, pedido
               {listaFiltrada.map(item => {
                 const m = metricasDia[item.key];
                 
-                // Fórmula Envíos: stock = inicio + ingresos - trasladosOut - ventas - salidas
-                // => inicio = stock - ingresos + trasladosOut + ventas + salidas
-                const inicioEnvios = item.envios - m.envios.ingresos + m.envios.trasladosOut + m.envios.ventas + m.envios.salidas;
+                // Fórmula Envíos: stock = inicio + ingresos + trasladosIn - trasladosOut - ventas - salidas
+                // => inicio = stock - ingresos - trasladosIn + trasladosOut + ventas + salidas
+                const totalEntradasEnvios = m.envios.ingresos + m.envios.trasladosIn;
+                const inicioEnvios = item.envios - totalEntradasEnvios + m.envios.trasladosOut + m.envios.ventas + m.envios.salidas;
                 
-                // Fórmula Recepción: stock = inicio + trasladosIn - ventas - salidas
-                // => inicio = stock - trasladosIn + ventas + salidas
-                const inicioRecepcion = item.recepcion - m.recepcion.trasladosIn + m.recepcion.ventas + m.recepcion.salidas;
+                // Fórmula Recepción: stock = inicio + trasladosIn - trasladosOut - ventas - salidas
+                // => inicio = stock - trasladosIn + trasladosOut + ventas + salidas
+                const inicioRecepcion = item.recepcion - m.recepcion.trasladosIn + m.recepcion.trasladosOut + m.recepcion.ventas + m.recepcion.salidas;
 
                 if (activeTab === 'envios') {
                   return (
@@ -230,7 +222,14 @@ export default function SubPanelStock({ lista, notas, stock, movimientos, pedido
                       </td>
                       <td className="p-4 text-center font-black text-slate-400 text-lg">{inicioEnvios}</td>
                       <td className="p-4 text-center">
-                        {m.envios.ingresos > 0 ? <span className="font-black text-emerald-600 bg-emerald-50 dark:bg-emerald-900/30 px-2 py-1 rounded-lg text-sm flex items-center justify-center gap-1"><TrendingUp size={14}/> {m.envios.ingresos}</span> : <span className="text-slate-300 dark:text-slate-600 font-bold">-</span>}
+                        {totalEntradasEnvios > 0 ? (
+                          <div className="flex flex-col items-center">
+                            <span className="font-black text-emerald-600 bg-emerald-50 dark:bg-emerald-900/30 px-2 py-1 rounded-lg text-sm flex items-center justify-center gap-1"><TrendingUp size={14}/> {totalEntradasEnvios}</span>
+                            {m.envios.trasladosIn > 0 && (
+                              <span className="text-[10px] font-bold text-indigo-500 mt-0.5">{m.envios.trasladosIn} de Recep.</span>
+                            )}
+                          </div>
+                        ) : <span className="text-slate-300 dark:text-slate-600 font-bold">-</span>}
                       </td>
                       <td className="p-4 text-center">
                         {m.envios.trasladosOut > 0 ? <span className="font-black text-amber-600 bg-amber-50 dark:bg-amber-900/30 px-2 py-1 rounded-lg text-sm flex items-center justify-center gap-1"><ArrowRightLeft size={14}/> {m.envios.trasladosOut}</span> : <span className="text-slate-300 dark:text-slate-600 font-bold">-</span>}
@@ -259,6 +258,9 @@ export default function SubPanelStock({ lista, notas, stock, movimientos, pedido
                     <td className="p-4 text-center font-black text-slate-400 text-lg">{inicioRecepcion}</td>
                     <td className="p-4 text-center">
                       {m.recepcion.trasladosIn > 0 ? <span className="font-black text-emerald-600 bg-emerald-50 dark:bg-emerald-900/30 px-2 py-1 rounded-lg text-sm flex items-center justify-center gap-1"><ArrowRightLeft size={14}/> {m.recepcion.trasladosIn}</span> : <span className="text-slate-300 dark:text-slate-600 font-bold">-</span>}
+                    </td>
+                    <td className="p-4 text-center">
+                      {m.recepcion.trasladosOut > 0 ? <span className="font-black text-amber-600 bg-amber-50 dark:bg-amber-900/30 px-2 py-1 rounded-lg text-sm flex items-center justify-center gap-1"><ArrowRightLeft size={14}/> {m.recepcion.trasladosOut}</span> : <span className="text-slate-300 dark:text-slate-600 font-bold">-</span>}
                     </td>
                     <td className="p-4 text-center">
                       {m.recepcion.ventas > 0 ? <span className="font-black text-fuchsia-600 bg-fuchsia-50 dark:bg-fuchsia-900/30 px-2 py-1 rounded-lg text-sm flex items-center justify-center gap-1"><TrendingDown size={14}/> {m.recepcion.ventas}</span> : <span className="text-slate-300 dark:text-slate-600 font-bold">-</span>}

@@ -4,6 +4,7 @@ import { updateDoc, doc, addDoc, collection, getDocs, query, orderBy, onSnapshot
 import { URL_GOOGLE_SCRIPT } from '../config/firebase';
 import { compressImage } from '../utils/image';
 import { BRAND_LOGO, ROLES } from '../config/constants';
+import { obtenerEventosStockMovimiento } from '../utils/movimientos';
 
 export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, perfil, db, appId, loggear, dialogs }) {
   const getHoyISO = () => {
@@ -120,28 +121,27 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
       }
     });
 
-    // 2. MOVIMIENTOS (Transferencias, Ingresos, Salidas) por ventana de tiempo
+    // 2. MOVIMIENTOS (Transferencias bidireccionales, Ingresos, Salidas) por ventana de tiempo
     movimientos.forEach(m => {
-      const isTransferencia = m.tipo === 'TRANSFERENCIA';
-      const isIngreso = m.tipo === 'INGRESO' && (!m.destino || m.destino === 'recepcion' || m.destino === 'tienda');
-      const isSalida = m.tipo === 'SALIDA' && m.status === 'COMPLETADO' && (m.origen === 'recepcion' || m.origen === 'tienda');
-      if (!isTransferencia && !isIngreso && !isSalida) return;
+      obtenerEventosStockMovimiento(m).forEach(ev => {
+        if (ev.almacen !== 'recepcion') return;
 
-      if (m.fechaCreacion >= startOfDay && m.fechaCreacion < endOfDay) {
-        // Movimiento DEL día seleccionado
-        if (isTransferencia || isIngreso) {
-          Object.entries(m.items || {}).forEach(([k, qty]) => { if (aggr[k]) aggr[k].ingresos += qty; });
-        } else {
-          Object.entries(m.items || {}).forEach(([k, qty]) => { if (aggr[k]) aggr[k].salidas += qty; });
+        if (ev.ts >= startOfDay && ev.ts < endOfDay) {
+          // Movimiento DEL día seleccionado
+          Object.entries(ev.items).forEach(([k, qty]) => {
+            if (!aggr[k]) return;
+            if (ev.categoria === 'ingreso' || ev.categoria === 'traslado_in') aggr[k].ingresos += qty;
+            else if (ev.categoria === 'traslado_out' || ev.categoria === 'salida') aggr[k].salidas += qty;
+          });
+        } else if (!esCierreHoy && ev.ts >= endOfDay) {
+          // Movimiento POSTERIOR al día seleccionado
+          Object.entries(ev.items).forEach(([k, qty]) => {
+            if (!aggr[k]) return;
+            if (ev.categoria === 'ingreso' || ev.categoria === 'traslado_in') aggr[k].ingresosAfter += qty;
+            else if (ev.categoria === 'traslado_out' || ev.categoria === 'salida') aggr[k].salidasAfter += qty;
+          });
         }
-      } else if (!esCierreHoy && m.fechaCreacion >= endOfDay) {
-        // Movimiento POSTERIOR al día seleccionado
-        if (isTransferencia || isIngreso) {
-          Object.entries(m.items || {}).forEach(([k, qty]) => { if (aggr[k]) aggr[k].ingresosAfter += qty; });
-        } else {
-          Object.entries(m.items || {}).forEach(([k, qty]) => { if (aggr[k]) aggr[k].salidasAfter += qty; });
-        }
-      }
+      });
     });
 
     // 3. CALCULAR inicioDia y sistemaDia para cada producto
