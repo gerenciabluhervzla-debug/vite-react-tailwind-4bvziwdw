@@ -1173,19 +1173,21 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
                                </td>
                                <td className="p-4 text-right flex flex-col items-end gap-0.5 justify-center">
                                   <div>
-                                     <span className={`font-black text-base ${c.esHibrido ? 'text-teal-700 dark:text-teal-400' : c.moneda==='ZELLE' ? 'text-purple-600 dark:text-purple-400' : c.moneda==='BINANCE' ? 'text-amber-700 dark:text-amber-400' : 'text-slate-800 dark:text-slate-200'}`}>
+                                     <span className={`font-black text-base ${c.esHibrido ? 'text-teal-700 dark:text-teal-400' : (c.metodoPagoCodigo === 'ZELLE' || c.moneda === 'ZELLE') ? 'text-purple-600 dark:text-purple-400' : (c.metodoPagoCodigo === 'BINANCE' || c.moneda === 'BINANCE') ? 'text-amber-700 dark:text-amber-400' : 'text-slate-800 dark:text-slate-200'}`}>
                                         ${c.montoUsd.toFixed(2)}
                                      </span>
                                      {c.esHibrido ? (
                                        <span className="ml-2 text-[9px] bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300 px-1.5 py-0.5 rounded font-black border border-teal-200 dark:border-teal-800">HÍBRIDO</span>
-                                     ) : c.moneda === 'ZELLE' ? (
+                                     ) : (c.metodoPagoCodigo === 'ZELLE' || (!c.metodoPagoCodigo && c.moneda === 'ZELLE')) ? (
                                        <span className="ml-2 text-[9px] bg-purple-100 text-purple-700 dark:bg-purple-900/50 px-1.5 py-0.5 rounded font-black border border-purple-200 dark:border-purple-800">ZELLE</span>
-                                     ) : c.moneda === 'BINANCE' ? (
+                                     ) : (c.metodoPagoCodigo === 'BINANCE' || (!c.metodoPagoCodigo && c.moneda === 'BINANCE')) ? (
                                        <span className="ml-2 text-[9px] bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300 px-1.5 py-0.5 rounded font-black border border-amber-200 dark:border-amber-800">BINANCE</span>
+                                     ) : c.metodoPagoLabel ? (
+                                       <span className="ml-2 text-[9px] bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-300 px-1.5 py-0.5 rounded font-black border border-sky-200 dark:border-sky-800 uppercase">{c.metodoPagoLabel}</span>
                                      ) : null}
                                   </div>
                                   <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                                     {!c.esHibrido && (c.moneda === 'ZELLE' || c.moneda === 'BINANCE') && c.montoVes <= 0 ? '-' : `Bs. ${c.montoVes.toLocaleString('es-VE', {minimumFractionDigits:2})}`}
+                                     {!c.esHibrido && (c.metodoPagoCodigo === 'ZELLE' || c.metodoPagoCodigo === 'BINANCE' || (!c.metodoPagoCodigo && (c.moneda === 'ZELLE' || c.moneda === 'BINANCE'))) && c.montoVes <= 0 ? '-' : `Bs. ${c.montoVes.toLocaleString('es-VE', {minimumFractionDigits:2})}`}
                                   </div>
                                   {c.recargoTdcUsd > 0 && (
                                      <div className="text-[9px] font-bold text-orange-700 dark:text-orange-300 uppercase tracking-widest bg-orange-50 dark:bg-orange-900/30 px-2 py-0.5 rounded border border-orange-200 dark:border-orange-800/50 w-max mt-0.5">

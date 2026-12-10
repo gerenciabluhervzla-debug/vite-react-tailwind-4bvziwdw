@@ -378,6 +378,8 @@ export function calcularVentasPorAsesora(pedidosFiltrados = []) {
       montoVes: baseOtrosVes,
       moneda: pago.moneda,
       esHibrido: pago.esHibrido,
+      metodoPagoCodigo: pago.metodoPagoCodigo,
+      metodoPagoLabel: pago.metodoPagoLabel,
       etiquetasPago: pago.esHibrido || tieneDesglosePagos(p) ? getEtiquetasPagoPedido(pago) : [],
       recargoTdcUsd: round2(pago.recargoTdcUsd),
       sobranteUsd: round2(pago.sobranteUsd),
@@ -566,6 +568,7 @@ export function generarHtmlReportePdf({
           .zelle-tag { background: #f3e8ff; color: #6b21a8; font-weight: bold; padding: 2px 6px; border-radius: 4px; font-size: 9px; }
           .binance-tag { background: #fef3c7; color: #92400e; font-weight: bold; padding: 2px 6px; border-radius: 4px; font-size: 9px; }
           .hibrido-tag { background: #ccfbf1; color: #115e59; font-weight: bold; padding: 2px 6px; border-radius: 4px; font-size: 9px; }
+          .metodo-tag { background: #e0f2fe; color: #0369a1; font-weight: bold; padding: 2px 6px; border-radius: 4px; font-size: 9px; }
           .tdc-tag { background: #ffedd5; color: #9a3412; font-weight: bold; padding: 2px 6px; border-radius: 4px; font-size: 9px; display: inline-block; margin-top: 3px; }
           .sobrante-tag { background: #f3e8ff; color: #7e22ce; font-weight: bold; padding: 2px 6px; border-radius: 4px; font-size: 9px; display: inline-block; margin-top: 3px; }
           .faltante-tag { background: #fee2e2; color: #b91c1c; font-weight: bold; padding: 2px 6px; border-radius: 4px; font-size: 9px; display: inline-block; margin-top: 3px; }
@@ -717,9 +720,18 @@ export function generarHtmlReportePdf({
             <tbody>
        `;
     asesora.clientes.forEach((c) => {
-      const isZelle = c.moneda === 'ZELLE' && !c.esHibrido;
-      const isBinance = c.moneda === 'BINANCE' && !c.esHibrido;
+      const isZelle = !c.esHibrido && (c.metodoPagoCodigo === 'ZELLE' || (!c.metodoPagoCodigo && c.moneda === 'ZELLE'));
+      const isBinance = !c.esHibrido && (c.metodoPagoCodigo === 'BINANCE' || (!c.metodoPagoCodigo && c.moneda === 'BINANCE'));
       const showDashBs = (isZelle || isBinance) && c.montoVes <= 0;
+      const badgeMetodoHtml = c.esHibrido
+        ? '<span class="hibrido-tag">HÍBRIDO</span>'
+        : isZelle
+          ? '<span class="zelle-tag">ZELLE</span>'
+          : isBinance
+            ? '<span class="binance-tag">BINANCE</span>'
+            : c.metodoPagoLabel
+              ? `<span class="metodo-tag">${c.metodoPagoLabel.toUpperCase()}</span>`
+              : '';
       html += `<tr>
              <td><strong>${c.nombre}</strong>${c.etiquetasPago?.length ? `<br><span style="font-size:9px; color:#0f766e;">${c.etiquetasPago.join(' · ')}</span>` : ''}</td>
              <td>${c.telefono}</td>
@@ -727,7 +739,7 @@ export function generarHtmlReportePdf({
              <td style="text-align:right; color:#059669;">${showDashBs ? '-' : c.montoVes.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
              <td style="text-align:right; font-weight:bold;">
                 $${c.montoUsd.toFixed(2)}
-                ${c.esHibrido ? '<span class="hibrido-tag">HÍBRIDO</span>' : isZelle ? '<span class="zelle-tag">ZELLE</span>' : isBinance ? '<span class="binance-tag">BINANCE</span>' : ''}
+                ${badgeMetodoHtml}
                 ${c.recargoTdcUsd > 0 ? `<br><span class="tdc-tag">TDC +15%: +$${c.recargoTdcUsd.toFixed(2)}</span>` : ''}
                 ${c.sobranteUsd > 0 ? `<br><span class="sobrante-tag">+ Sobrante: $${c.sobranteUsd.toFixed(2)}</span>` : ''}
                 ${c.faltanteUsd > 0 ? `<br><span class="faltante-tag">- Faltante: $${c.faltanteUsd.toFixed(2)}</span>` : ''}

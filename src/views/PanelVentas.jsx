@@ -3,19 +3,23 @@ import { ShoppingCart, ClipboardList, Clock, Store, Link, AlertTriangle, Sparkle
 import { Input, InputDark, StatusBadge } from '../components/ui';
 import ModalCatalogo from '../components/modals/ModalCatalogo';
 import CotizacionRapida from '../components/ventas/CotizacionRapida';
+import SelectorZonaDelivery from '../components/ventas/SelectorZonaDelivery';
+import { DEFAULT_ZONAS_DELIVERY } from '../utils/zonasDelivery';
 import { updateDoc, doc, addDoc, collection } from 'firebase/firestore';
 import { WORKER_GEMINI_URL, URL_GOOGLE_SCRIPT } from '../config/firebase';
-import { compressImage, fileToBase64 } from '../utils/image';
+import { compressImage, fileToBase64, obtenerFotosProductosPedido } from '../utils/image';
 import { ROLES } from '../config/constants';
 import { limpiarCampoContacto } from '../utils/clientes';
 import { eliminarBorradorCotizacion } from '../utils/cotizacionStorage';
+import { analizarPagoPedido, tieneDesglosePagos } from '../utils/pagos';
 
 export default function PanelVentas({
-  perfil, pedidos, catalogo, stock, config, db, appId, loggear, dialogs, cambiarEstadoPedido,
+  perfil, pedidos, catalogo, stock, config, zonasDelivery = DEFAULT_ZONAS_DELIVERY, db, appId, loggear, dialogs, cambiarEstadoPedido,
   clientePreCargado, setClientePreCargado, onPedidosHistoricosEncontrados // Props CRM e historial
 }) {
 
   const puedeCrear = [ROLES.ADMIN, ROLES.VENTAS, ROLES.ADMINISTRACION].includes(perfil?.role);
+  const esAdmin = perfil?.role === ROLES.ADMIN;
   const [vista, setVista] = useState(puedeCrear ? 'nuevo' : 'historial');
 
   const getLocalToday = () => {
@@ -61,6 +65,7 @@ export default function PanelVentas({
 
   const [mostrarSugerencias, setMostrarSugerencias] = useState(false);
   const [mismoClienteRetira, setMismoClienteRetira] = useState(false);
+  const [zonaDeliveryVenta, setZonaDeliveryVenta] = useState(null);
   const [cotizacionOrigenId, setCotizacionOrigenId] = useState(null);
   const [borradoresRefreshKey, setBorradoresRefreshKey] = useState(0);
 
@@ -395,6 +400,7 @@ export default function PanelVentas({
     setFormData(defaultForm);
     setEditId(null);
     setPedidoDevuelto(null);
+    setZonaDeliveryVenta(null);
     setCotizacionOrigenId(null);
   };
 
@@ -406,6 +412,7 @@ export default function PanelVentas({
     tipoEnvio,
     agenciaEnvio,
     costoEnvio,
+    zonaDelivery,
     cliente,
     cotizacionId
   }) => {
@@ -431,6 +438,7 @@ export default function PanelVentas({
 
     setEditId(null);
     setPedidoDevuelto(null);
+    setZonaDeliveryVenta(tipoEnvio === 'delivery' ? (zonaDelivery || null) : null);
     setCotizacionOrigenId(cotizacionId || null);
     setFormData({
       ...base,
@@ -728,6 +736,7 @@ export default function PanelVentas({
       let dataAEnviar = {
         ...formData,
         deliveryFecha: outDeliveryFecha,
+        zonaDelivery: formData.tipoDespacho === 'Delivery' ? (zonaDeliveryVenta?.nombre || formData.zonaDelivery || '') : '',
         costoEnvio: costoEnvioFinal,
         productos: formData.esAbono ? '💸 ABONO A CONSIGNACIÓN (PAGO SIN PRODUCTOS)' : finalProductosText,
         carritoObj: formData.esAbono ? {} : finalCarrito,
@@ -871,6 +880,9 @@ export default function PanelVentas({
             catalogo={catalogo}
             stock={stock}
             config={config}
+            zonasDelivery={zonasDelivery}
+            perfil={perfil}
+            loggear={loggear}
             pedidos={pedidos}
             db={db}
             appId={appId}
@@ -1057,12 +1069,37 @@ export default function PanelVentas({
                 <h4 className="md:col-span-2 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 flex items-center gap-1"><Bike size={14} /> Programación de Delivery</h4>
                 <Input label="Fecha Programada" type="date" value={formData.deliveryFecha} onChange={e => setFormData({ ...formData, deliveryFecha: e.target.value })} />
                 <Input label="Hora Requerida" type="time" value={formData.deliveryHora} onChange={e => setFormData({ ...formData, deliveryHora: e.target.value })} />
+                <div className="md:col-span-2 bg-fuchsia-50/70 dark:bg-fuchsia-950/20 p-4 rounded-xl border border-fuchsia-200 dark:border-fuchsia-800/70">
+                  <SelectorZonaDelivery
+                    zonas={zonasDelivery}
+                    zonaSeleccionada={zonaDeliveryVenta}
+                    costoEnvio={formData.costoEnvio}
+                    onSeleccionarZona={(z) => {
+                      setZonaDeliveryVenta(z);
+                      setFormData(prev => ({ ...prev, costoEnvio: String(z.precio) }));
+                    }}
+                    onLimpiarZona={() => setZonaDeliveryVenta(null)}
+                    onCambiarCostoManual={(val) => {
+                      setZonaDeliveryVenta(null);
+                      setFormData(prev => ({ ...prev, costoEnvio: val }));
+                    }}
+                    esAdmin={esAdmin}
+                    perfil={perfil}
+                    db={db}
+                    appId={appId}
+                    loggear={loggear}
+                    dialogs={dialogs}
+                  />
+                  <p className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 mt-2 ml-1 uppercase tracking-wide">
+                    Este monto se sumará automáticamente al Total a Pagar de la orden.
+                  </p>
+                </div>
               </div>
             )}
 
-            {((formData.tipoDespacho === 'Nacional' && formData.pagoEnvio === 'PAGADO') || formData.tipoDespacho === 'Delivery') && (
+            {(formData.tipoDespacho === 'Nacional' && formData.pagoEnvio === 'PAGADO') && (
               <div className="md:col-span-2 bg-emerald-50 dark:bg-emerald-900/20 p-4 rounded-xl border border-emerald-200 dark:border-emerald-800">
-                <Input label="Costo del Despacho / Delivery ($)" type="number" step="0.01" value={formData.costoEnvio} onChange={e => setFormData({ ...formData, costoEnvio: e.target.value })} placeholder="Ej: 5.00" />
+                <Input label="Costo del Envío Nacional Pagado ($)" type="number" step="0.01" value={formData.costoEnvio} onChange={e => setFormData({ ...formData, costoEnvio: e.target.value })} placeholder="Ej: 5.00" />
                 <p className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1.5 ml-2 uppercase tracking-wide">Este monto se sumará automáticamente al Total a Pagar de la orden.</p>
               </div>
             )}
@@ -1425,33 +1462,37 @@ export default function PanelVentas({
                                 </div>
                               )}
 
-                              {(p.linkGuiaML || p.linkGuia || p.linkComprobantePago || p.linkFotoProductos) && (
-                                <div className="flex flex-wrap gap-2 mt-3">
+                              {(() => {
+                                const fotosPaqueteV = obtenerFotosProductosPedido(p);
+                                if (!p.linkGuiaML && !p.linkGuia && !p.linkComprobantePago && fotosPaqueteV.length === 0) return null;
+                                return (
+                                  <div className="flex flex-wrap gap-2 mt-3">
 
-                                  {p.linkComprobantePago && (
-                                    <a href={p.linkComprobantePago} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg dark:bg-emerald-900/30 dark:border-emerald-800 dark:text-emerald-400 hover:bg-emerald-100 transition-colors shadow-sm">
-                                      <FileText size={14} /> Ver Recibo Pago
-                                    </a>
-                                  )}
+                                    {p.linkComprobantePago && (
+                                      <a href={p.linkComprobantePago} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg dark:bg-emerald-900/30 dark:border-emerald-800 dark:text-emerald-400 hover:bg-emerald-100 transition-colors shadow-sm">
+                                        <FileText size={14} /> Ver Recibo Pago
+                                      </a>
+                                    )}
 
-                                  {p.linkGuiaML && (
-                                    <a href={p.linkGuiaML} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2.5 py-1.5 rounded-lg dark:bg-sky-900/30 dark:border-sky-800 dark:text-sky-400 hover:bg-sky-100 transition-colors shadow-sm">
-                                      <FileText size={14} /> Ver Guía ML
-                                    </a>
-                                  )}
+                                    {p.linkGuiaML && (
+                                      <a href={p.linkGuiaML} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2.5 py-1.5 rounded-lg dark:bg-sky-900/30 dark:border-sky-800 dark:text-sky-400 hover:bg-sky-100 transition-colors shadow-sm">
+                                        <FileText size={14} /> Ver Guía ML
+                                      </a>
+                                    )}
 
-                                  {p.linkGuia && p.linkGuia.startsWith('http') && !p.linkGuiaML && (
-                                    <a href={p.linkGuia} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1.5 rounded-lg dark:bg-indigo-900/30 dark:border-indigo-800 dark:text-indigo-400 hover:bg-indigo-100 transition-colors shadow-sm">
-                                      <FileText size={14} /> Ver Foto Guía
-                                    </a>
-                                  )}
-                                  {p.linkFotoProductos && (
-                                    <a href={p.linkFotoProductos} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-lg dark:bg-amber-900/30 dark:border-amber-800 dark:text-amber-400 hover:bg-amber-100 transition-colors shadow-sm">
-                                      <Package size={14} /> Ver Paquete Físico
-                                    </a>
-                                  )}
-                                </div>
-                              )}
+                                    {p.linkGuia && p.linkGuia.startsWith('http') && !p.linkGuiaML && (
+                                      <a href={p.linkGuia} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1.5 rounded-lg dark:bg-indigo-900/30 dark:border-indigo-800 dark:text-indigo-400 hover:bg-indigo-100 transition-colors shadow-sm">
+                                        <FileText size={14} /> Ver Foto Guía
+                                      </a>
+                                    )}
+                                    {fotosPaqueteV.map((fotoUrl, idxFoto) => (
+                                      <a key={`${fotoUrl}_${idxFoto}`} href={fotoUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-lg dark:bg-amber-900/30 dark:border-amber-800 dark:text-amber-400 hover:bg-amber-100 transition-colors shadow-sm">
+                                        <Package size={14} /> {fotosPaqueteV.length > 1 ? `Ver Paquete #${idxFoto + 1}` : 'Ver Paquete Físico'}
+                                      </a>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
                             </div>
                             <div className="lg:col-span-3 flex flex-col justify-start mt-2 lg:mt-0">
                               <span className="lg:hidden text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Monto a pagar:</span>
@@ -1467,25 +1508,57 @@ export default function PanelVentas({
                                   {p.montoUsd > 0 && <div className="font-black text-purple-800 dark:text-purple-300 text-lg">+ ${p.montoUsd.toFixed(2)}</div>}
                                 </div>
                               ) : p.moneda === 'ZELLE' ? (
-                                <div className="bg-purple-50 dark:bg-purple-900/20 p-3 rounded-xl border border-purple-200 dark:border-purple-800/50">
-                                  <div className="text-[10px] font-black text-purple-600 dark:text-purple-400 uppercase tracking-widest mb-1 flex items-center gap-1.5">
-                                    ZELLE
-                                    {p.pagoHibrido && <span className="bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300 px-1.5 py-0.5 rounded text-[9px]">HÍBRIDO</span>}
-                                  </div>
-                                  <div className="font-black text-purple-800 dark:text-purple-300 text-xl">${(p.montoUsd || 0).toFixed(2)}</div>
-                                </div>
+                                (() => {
+                                  const pagoInfoV = p.status !== 'Pendiente' && tieneDesglosePagos(p) ? analizarPagoPedido(p, config?.tasaDia || 1) : null;
+                                  return (
+                                    <div className="bg-purple-50 dark:bg-purple-900/20 p-3 rounded-xl border border-purple-200 dark:border-purple-800/50">
+                                      <div className="text-[10px] font-black text-purple-600 dark:text-purple-400 uppercase tracking-widest mb-1 flex items-center gap-1.5 flex-wrap">
+                                        <span>ZELLE</span>
+                                        {pagoInfoV && (pagoInfoV.esHibrido || pagoInfoV.metodoPagoCodigo !== 'ZELLE') && (
+                                          <span className="bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300 px-1.5 py-0.5 rounded text-[9px]">
+                                            {pagoInfoV.metodoPagoLabel}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="font-black text-purple-800 dark:text-purple-300 text-xl">${(p.montoUsd || 0).toFixed(2)}</div>
+                                    </div>
+                                  );
+                                })()
                               ) : p.moneda === 'BINANCE' ? (
-                                <div className="bg-amber-50 dark:bg-amber-900/20 p-3 rounded-xl border border-amber-200 dark:border-amber-800/50">
-                                  <div className="text-[10px] font-black text-amber-600 dark:text-amber-400 uppercase tracking-widest mb-1 flex items-center gap-1.5">
-                                    BINANCE (USDT)
-                                    {p.pagoHibrido && <span className="bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300 px-1.5 py-0.5 rounded text-[9px]">HÍBRIDO</span>}
-                                  </div>
-                                  <div className="font-black text-amber-800 dark:text-amber-300 text-xl">${(p.montoUsd || 0).toFixed(2)}</div>
-                                </div>
+                                (() => {
+                                  const pagoInfoV = p.status !== 'Pendiente' && tieneDesglosePagos(p) ? analizarPagoPedido(p, config?.tasaDia || 1) : null;
+                                  return (
+                                    <div className="bg-amber-50 dark:bg-amber-900/20 p-3 rounded-xl border border-amber-200 dark:border-amber-800/50">
+                                      <div className="text-[10px] font-black text-amber-600 dark:text-amber-400 uppercase tracking-widest mb-1 flex items-center gap-1.5 flex-wrap">
+                                        <span>BINANCE (USDT)</span>
+                                        {pagoInfoV && (pagoInfoV.esHibrido || pagoInfoV.metodoPagoCodigo !== 'BINANCE') && (
+                                          <span className="bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300 px-1.5 py-0.5 rounded text-[9px]">
+                                            {pagoInfoV.metodoPagoLabel}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="font-black text-amber-800 dark:text-amber-300 text-xl">${(p.montoUsd || 0).toFixed(2)}</div>
+                                    </div>
+                                  );
+                                })()
                               ) : (
-                                <>
-                                  <div className="font-black text-slate-800 dark:text-slate-100 text-xl">${(p.montoUsd || 0).toFixed(2)}</div>
-                                  <div className="text-[11px] font-semibold text-slate-400 mt-0.5">Tasa: Bs. {p.tasaAplicada || '-'}</div>
+                                (() => {
+                                  const pagoInfoV = p.status !== 'Pendiente' && tieneDesglosePagos(p) ? analizarPagoPedido(p, config?.tasaDia || 1) : null;
+                                  return (
+                                    <>
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <div className="font-black text-slate-800 dark:text-slate-100 text-xl">${(p.montoUsd || 0).toFixed(2)}</div>
+                                        {pagoInfoV && pagoInfoV.metodoPagoLabel && (
+                                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                                            pagoInfoV.esHibrido
+                                              ? 'bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300'
+                                              : 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300'
+                                          }`}>
+                                            {pagoInfoV.metodoPagoLabel}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="text-[11px] font-semibold text-slate-400 mt-0.5">Tasa: Bs. {p.tasaAplicada || '-'}</div>
 
                                   {p.costoEnvio > 0 && <div className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1 uppercase">Incluye Despacho: ${p.costoEnvio}</div>}
 
@@ -1508,7 +1581,9 @@ export default function PanelVentas({
                                       {p.descuentoPorcentaje > 0 && <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-900/30 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800/50">Asesor: {p.descuentoPorcentaje}%</span>}
                                     </div>
                                   )}
-                                </>
+                                    </>
+                                  );
+                                })()
                               )}
                             </div>
                             <div className="lg:col-span-2 flex flex-col justify-start mt-2 lg:mt-0 items-start">

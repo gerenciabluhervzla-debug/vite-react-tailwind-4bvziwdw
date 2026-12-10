@@ -11,7 +11,10 @@ import {
   calcularDesgloseTdc,
   calcularResumenHibrido,
   tieneDesglosePagos,
-  analizarPagoPedido
+  analizarPagoPedido,
+  METODOS_PAGO_UNICOS,
+  detectarMetodoPagoResumen,
+  construirPagoUnico
 } from '../utils/pagos';
 
 export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, dialogs, loggear, onCambiarFechaDespacho, onRenombrarAsesora, onCargarPorRango }) {
@@ -87,6 +90,8 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
     }
     const snapConfig = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'config', 'general'));
     if (snapConfig.exists()) data.config = snapConfig.data();
+    const snapZonas = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'config', 'zonas_delivery'));
+    if (snapZonas.exists()) data.zonas_delivery = snapZonas.data();
     return data;
   };
 
@@ -161,6 +166,7 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
               if (data.inventario.notas) await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'inventario', 'notas'), data.inventario.notas);
             }
             if (data.config) { await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'config', 'general'), data.config); }
+            if (data.zonas_delivery) { await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'config', 'zonas_delivery'), data.zonas_delivery); }
 
             loggear('BACKUP_RESTAURADO', 'Se ejecutó una restauración de base de datos desde un archivo local.');
             dialogs.alert("Restauración completada con éxito. Por favor recarga la página para ver los cambios.", "Éxito");
@@ -258,6 +264,22 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
     const conDesglose = isEdit && tieneDesglosePagos(pedido);
     const analisisExistente = conDesglose ? analizarPagoPedido(pedido, tasaInicial) : null;
 
+    // Solo abrir en pestaña Híbrido si realmente combinó 2+ canales o registró vueltos
+    const abrirEnHibrido = Boolean(
+      analisisExistente &&
+      (analisisExistente.esHibrido || analisisExistente.vueltoUsd > 0 || analisisExistente.vueltoBs > 0)
+    );
+
+    const codigosValidos = new Set(METODOS_PAGO_UNICOS.map(m => m.codigo));
+    let metodoInicial = 'PAGO_MOVIL';
+    if (analisisExistente && codigosValidos.has(analisisExistente.metodoPagoCodigo)) {
+      metodoInicial = analisisExistente.metodoPagoCodigo;
+    } else if (pedido.moneda === 'ZELLE') {
+      metodoInicial = 'ZELLE';
+    } else if (pedido.moneda === 'BINANCE') {
+      metodoInicial = 'BINANCE';
+    }
+
     let tipo = 'ninguno';
     let monto = '';
     const monedaDifGuardada = pedido.monedaDiferencia || 'USD';
@@ -276,7 +298,8 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
 
     setModalValidacion({
       pedido: pedido,
-      modoPago: conDesglose ? 'hibrido' : 'simple',
+      modoPago: abrirEnHibrido ? 'hibrido' : 'simple',
+      metodoPagoUnico: metodoInicial,
       tasaValidacion: tasaInicial.toString(),
       tipoDiferencia: tipo,
       montoDiferencia: monto,
@@ -314,6 +337,7 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
     const {
       pedido,
       modoPago,
+      metodoPagoUnico = 'PAGO_MOVIL',
       tasaValidacion,
       tipoDiferencia,
       montoDiferencia,
@@ -333,10 +357,13 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
 
     const tasaVal = parseNumero(tasaValidacion) || getTasaPedido(pedido, config?.tasaDia || 1);
     const esModoHibrido = modoPago === 'hibrido';
+    const metodoEsBs = ['PAGO_MOVIL', 'PUNTO_VENTA', 'EFECTIVO_BS', 'TDC'].includes(metodoPagoUnico);
 
-    let resumenHibrido = null;
+    let resumenFinal = null;
+    let infoMetodoFinal = null;
+
     if (esModoHibrido) {
-      resumenHibrido = calcularResumenHibrido({
+      resumenFinal = calcularResumenHibrido({
         montoPedidoUsd: pedido.montoUsd || 0,
         tasa: tasaVal,
         zelleUsd: montoZelleUsd,
@@ -350,19 +377,35 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
         vueltoBs
       });
 
-      if (!pedido.esRegalo && (parseNumero(pedido.montoUsd) > 0) && !resumenHibrido.hayAlgunPago) {
-        return dialogs.alert("En modo Pago Híbrido / Desglose debes ingresar al menos un monto recibido, o cambiar a Pago Simple.", "Montos Vacíos");
+      if (!pedido.esRegalo && (parseNumero(pedido.montoUsd) > 0) && !resumenFinal.hayAlgunPago) {
+        return dialogs.alert("En modo Pago Híbrido / Combinado debes ingresar al menos un monto recibido, o cambiar a Pago Único.", "Montos Vacíos");
       }
-      if ((resumenHibrido.ventasVesBruto > 0 || resumenHibrido.vueltoBs > 0) && tasaVal <= 0) {
+      if ((resumenFinal.ventasVesBruto > 0 || resumenFinal.vueltoBs > 0) && tasaVal <= 0) {
         return dialogs.alert("Debes ingresar una Tasa de Validación mayor a 0 para convertir los pagos en Bs.", "Tasa Inválida");
       }
+      infoMetodoFinal = detectarMetodoPagoResumen({ ...resumenFinal, moneda: pedido.moneda });
     } else {
       if (tipoDiferencia !== 'ninguno' && (!montoDiferencia || parseNumero(montoDiferencia) <= 0)) {
         return dialogs.alert("Debes ingresar un monto válido para el faltante o sobrante.", "Monto Inválido");
       }
-      if (tipoDiferencia !== 'ninguno' && monedaDiferencia === 'VES' && tasaVal <= 0) {
-        return dialogs.alert("Debes ingresar una Tasa de Validación válida para convertir la diferencia en Bs.", "Tasa Inválida");
+      if (!pedido.esRegalo && (metodoEsBs || (tipoDiferencia !== 'ninguno' && monedaDiferencia === 'VES')) && tasaVal <= 0) {
+        return dialogs.alert("Debes ingresar una Tasa de Validación válida para convertir los pagos o diferencias en Bs.", "Tasa Inválida");
       }
+      const resUnico = construirPagoUnico({
+        metodo: metodoPagoUnico,
+        montoPedidoUsd: pedido.montoUsd || 0,
+        tasa: tasaVal,
+        tipoDiferencia,
+        montoDiferencia,
+        monedaDiferencia
+      });
+      resumenFinal = resUnico.resumen;
+      infoMetodoFinal = {
+        esHibrido: resUnico.esHibrido,
+        canalesActivos: resUnico.canalesActivos,
+        metodoPagoCodigo: resUnico.metodoPagoCodigo,
+        metodoPagoLabel: resUnico.metodoPagoLabel
+      };
     }
 
     setModalValidacion(prev => ({ ...prev, subiendo: true }));
@@ -420,93 +463,54 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
       let sobranteUsd = 0;
       let faltanteUsd = 0;
       let totalRecaudadoUsd = 0;
+      const esRealmenteHibrido = Boolean(infoMetodoFinal?.esHibrido);
+      const etiquetaMetodoValidado = pedido.esRegalo ? 'Regalo VIP' : (infoMetodoFinal?.metodoPagoLabel || 'Pago Móvil / Transf.');
+
       let payloadPedido = {
         status: isEdit ? pedido.status : 'Validado',
         tasaValidacion: tasaVal > 0 ? tasaVal : (config?.tasaDia || 1),
         fechaValidacion: isEdit && pedido.fechaValidacion ? pedido.fechaValidacion : fechaValidacionActual
       };
 
-      if (esModoHibrido && resumenHibrido) {
-        sobranteUsd = resumenHibrido.sobranteUsd;
-        faltanteUsd = resumenHibrido.faltanteUsd;
-        totalRecaudadoUsd = round2(resumenHibrido.totalRecaudadoUsd);
+      if (pedido.esRegalo) {
+        payloadPedido = {
+          ...payloadPedido,
+          pagoHibrido: false,
+          pagoDesglosado: false,
+          metodoPagoValidado: 'Regalo VIP'
+        };
+      } else {
+        sobranteUsd = resumenFinal.sobranteUsd;
+        faltanteUsd = resumenFinal.faltanteUsd;
+        totalRecaudadoUsd = round2(resumenFinal.totalRecaudadoUsd);
+
+        const guardarDifBs = !esModoHibrido && tipoDiferencia !== 'ninguno' && monedaDiferencia === 'VES';
+        const sobranteBs = guardarDifBs && tipoDiferencia === 'sobrante' ? round2(parseNumero(montoDiferencia)) : 0;
+        const faltanteBs = guardarDifBs && tipoDiferencia === 'faltante' ? round2(parseNumero(montoDiferencia)) : 0;
 
         payloadPedido = {
           ...payloadPedido,
-          pagoHibrido: true,
-          sobranteUsd,
-          faltanteUsd,
-          sobranteBs: 0,
-          faltanteBs: 0,
-          monedaDiferencia: deleteField(),
-          montoZelleUsd: round2(resumenHibrido.zelleUsd),
-          montoBinanceUsd: round2(resumenHibrido.binanceUsd),
-          montoPagoMovilBs: round2(resumenHibrido.pagoMovilBs),
-          montoPuntoVentaBs: round2(resumenHibrido.puntoVentaBs),
-          montoEfectivoUsd: round2(resumenHibrido.efectivoUsd),
-          montoEfectivoBs: round2(resumenHibrido.efectivoBs),
-          montoTarjetaCreditoBs: round2(resumenHibrido.tarjetaCreditoBs),
-          vueltoUsd: round2(resumenHibrido.vueltoUsd),
-          vueltoBs: round2(resumenHibrido.vueltoBs),
-          recargoTdcBs: round2(resumenHibrido.recargoTdcBs),
-          recargoTdcUsd: round2(resumenHibrido.recargoTdcUsd),
-          totalRecaudadoUsd,
-          totalRecaudadoBs: round2(resumenHibrido.ventasVesNeto)
-        };
-      } else {
-        let montoCalculadoUsd = 0;
-        let montoCalculadoBs = 0;
-        if (tipoDiferencia !== 'ninguno' && montoDiferencia) {
-          const montoNum = parseNumero(montoDiferencia);
-          if (monedaDiferencia === 'VES') {
-            montoCalculadoBs = round2(montoNum);
-            montoCalculadoUsd = tasaVal > 0 ? montoNum / tasaVal : 0;
-          } else {
-            montoCalculadoUsd = montoNum;
-            montoCalculadoBs = tasaVal > 0 ? round2(montoNum * tasaVal) : 0;
-          }
-        }
-
-        sobranteUsd = tipoDiferencia === 'sobrante' ? round2(montoCalculadoUsd) : 0;
-        faltanteUsd = tipoDiferencia === 'faltante' ? round2(montoCalculadoUsd) : 0;
-        const sobranteBs = tipoDiferencia === 'sobrante' && monedaDiferencia === 'VES' ? montoCalculadoBs : 0;
-        const faltanteBs = tipoDiferencia === 'faltante' && monedaDiferencia === 'VES' ? montoCalculadoBs : 0;
-
-        const datosSimples = {
-          ...payloadPedido,
-          pagoHibrido: false,
+          pagoHibrido: esRealmenteHibrido,
+          pagoDesglosado: true,
+          metodoPagoValidado: etiquetaMetodoValidado,
           sobranteUsd,
           faltanteUsd,
           sobranteBs,
           faltanteBs,
-          monedaDiferencia: tipoDiferencia !== 'ninguno' ? monedaDiferencia : deleteField(),
-          montoZelleUsd: 0,
-          montoBinanceUsd: 0,
-          montoPagoMovilBs: 0,
-          montoPuntoVentaBs: 0,
-          montoEfectivoUsd: 0,
-          montoEfectivoBs: 0,
-          montoTarjetaCreditoBs: 0,
-          vueltoUsd: 0,
-          vueltoBs: 0,
-          recargoTdcBs: 0,
-          recargoTdcUsd: 0
-        };
-
-        const analisisSimple = analizarPagoPedido(
-          {
-            ...pedido,
-            ...datosSimples,
-            monedaDiferencia: tipoDiferencia !== 'ninguno' ? monedaDiferencia : undefined
-          },
-          tasaVal
-        );
-        totalRecaudadoUsd = round2(analisisSimple.totalRecaudadoUsd);
-
-        payloadPedido = {
-          ...datosSimples,
+          monedaDiferencia: !esModoHibrido && tipoDiferencia !== 'ninguno' ? monedaDiferencia : deleteField(),
+          montoZelleUsd: round2(resumenFinal.zelleUsd),
+          montoBinanceUsd: round2(resumenFinal.binanceUsd),
+          montoPagoMovilBs: round2(resumenFinal.pagoMovilBs),
+          montoPuntoVentaBs: round2(resumenFinal.puntoVentaBs),
+          montoEfectivoUsd: round2(resumenFinal.efectivoUsd),
+          montoEfectivoBs: round2(resumenFinal.efectivoBs),
+          montoTarjetaCreditoBs: round2(resumenFinal.tarjetaCreditoBs),
+          vueltoUsd: round2(resumenFinal.vueltoUsd),
+          vueltoBs: round2(resumenFinal.vueltoBs),
+          recargoTdcBs: round2(resumenFinal.recargoTdcBs),
+          recargoTdcUsd: round2(resumenFinal.recargoTdcUsd),
           totalRecaudadoUsd,
-          totalRecaudadoBs: round2(analisisSimple.ventasVesNeto)
+          totalRecaudadoBs: round2(resumenFinal.ventasVesNeto)
         };
       }
 
@@ -515,7 +519,7 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
           concepto: `Abono a Consignación - ${pedido.clienteNombre}`,
           monto: totalRecaudadoUsd,
           moneda: 'USD',
-          metodo: esModoHibrido ? 'Híbrido' : pedido.moneda,
+          metodo: etiquetaMetodoValidado,
           referencia: pedido.referencia,
           creadoPor: perfil.nombre,
           fecha: Date.now()
@@ -535,7 +539,7 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
 
       await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'pedidos', pedido.id), payloadPedido);
 
-      loggear(isEdit ? 'PAGO_CORREGIDO' : 'PAGO_VALIDADO', `${isEdit ? 'Corrección de validación' : (pedido.esAbono ? 'Validación de Abono' : 'Aprobación y descuento de stock')}: ${pedido.clienteNombre}${esModoHibrido ? ' [Híbrido]' : ''}`);
+      loggear(isEdit ? 'PAGO_CORREGIDO' : 'PAGO_VALIDADO', `${isEdit ? 'Corrección de validación' : (pedido.esAbono ? 'Validación de Abono' : 'Aprobación y descuento de stock')}: ${pedido.clienteNombre} [${etiquetaMetodoValidado}]`);
       dialogs.alert(isEdit ? "La validación fue actualizada correctamente." : (pedido.esAbono ? "El pago del abono ha sido verificado y registrado en el reporte de ingresos a caja." : "El pago fue aprobado, el extracto guardado y el inventario descontado exitosamente."), "Éxito");
       setModalValidacion(null);
     } catch (e) {
@@ -664,6 +668,8 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
         const payloadPedido = {
           status: 'Pendiente',
           pagoHibrido: false,
+          pagoDesglosado: false,
+          metodoPagoValidado: deleteField(),
           sobranteUsd: 0,
           faltanteUsd: 0,
           sobranteBs: 0,
@@ -977,102 +983,132 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
                     )}
                   </div>
 
-                  {p.status === 'Anulado' ? (
-                    <div className="bg-slate-100 dark:bg-slate-800 p-4 rounded-xl border border-slate-300 dark:border-slate-600 mb-4 opacity-70">
-                      <div className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1 flex items-center gap-1"><Ban size={12} /> ORDEN ANULADA</div>
-                      <div className="font-black text-slate-400 text-lg line-through">${(p.montoUsd || 0).toFixed(2)}</div>
-                      <div className="text-xs text-red-500 font-bold mt-2 leading-tight">Motivo: {p.motivoAnulacion || 'Cancelado por el Administrador'}</div>
-                    </div>
-                  ) : p.esRegalo ? (
-                    <div className="font-black text-purple-600 dark:text-purple-400 text-lg flex items-center gap-2 bg-purple-50 dark:bg-purple-900/20 p-4 rounded-xl mb-4"><Gift size={20} /> REGALO VIP</div>
-                  ) : p.moneda === 'ZELLE' ? (
-                    <div className="bg-purple-50 dark:bg-purple-900/20 p-4 rounded-xl border border-purple-200 dark:border-purple-800 mb-4">
-                      <div className="text-[10px] font-black text-purple-600 dark:text-purple-400 uppercase tracking-widest mb-1 flex items-center gap-2">
-                        <span>{p.esAbono ? 'Abono Vía Zelle' : 'Pago Vía Zelle'}</span>
-                        {p.pagoHibrido && <span className="bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300 px-2 py-0.5 rounded text-[9px]">Híbrido</span>}
-                      </div>
-                      <div className="font-black text-purple-800 dark:text-purple-300 text-3xl">${(p.montoUsd || 0).toFixed(2)}</div>
-                      {p.tasaValidacion && <div className="text-[11px] font-bold text-purple-600/80 dark:text-purple-300/80 mt-0.5">Tasa Validación: Bs. {p.tasaValidacion}</div>}
-
-                      <div className="flex flex-wrap gap-2 mt-3">
-                        {p.costoEnvio > 0 && <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/30 px-2.5 py-1 rounded-lg">Incluye Despacho: ${p.costoEnvio}</span>}
-                        {p.sobranteUsd > 0 && <span className="text-xs font-bold text-purple-600 dark:text-purple-400 bg-purple-100 dark:bg-purple-900/30 px-2.5 py-1 rounded-lg">+ Sobrante: ${Number(p.sobranteUsd).toFixed(2)}</span>}
-                        {p.faltanteUsd > 0 && <span className="text-xs font-bold text-red-600 dark:text-red-400 bg-red-100 dark:bg-red-900/30 px-2.5 py-1 rounded-lg">- Faltante: ${Number(p.faltanteUsd).toFixed(2)}</span>}
-                      </div>
-                    </div>
-                  ) : p.moneda === 'BINANCE' ? (
-                    <div className="bg-amber-50 dark:bg-amber-900/20 p-4 rounded-xl border border-amber-200 dark:border-amber-800 mb-4">
-                      <div className="text-[10px] font-black text-amber-700 dark:text-amber-400 uppercase tracking-widest mb-1 flex items-center gap-2">
-                        <span>{p.esAbono ? 'Abono Vía Binance (USDT)' : 'Pago Vía Binance (USDT)'}</span>
-                        {p.pagoHibrido && <span className="bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300 px-2 py-0.5 rounded text-[9px]">Híbrido</span>}
-                      </div>
-                      <div className="font-black text-amber-800 dark:text-amber-300 text-3xl">${(p.montoUsd || 0).toFixed(2)}</div>
-                      {p.tasaValidacion && <div className="text-[11px] font-bold text-amber-700/80 dark:text-amber-300/80 mt-0.5">Tasa Validación: Bs. {p.tasaValidacion}</div>}
-
-                      <div className="flex flex-wrap gap-2 mt-3">
-                        {p.costoEnvio > 0 && <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/30 px-2.5 py-1 rounded-lg">Incluye Despacho: ${p.costoEnvio}</span>}
-                        {p.sobranteUsd > 0 && <span className="text-xs font-bold text-purple-600 dark:text-purple-400 bg-purple-100 dark:bg-purple-900/30 px-2.5 py-1 rounded-lg">+ Sobrante: ${Number(p.sobranteUsd).toFixed(2)}</span>}
-                        {p.faltanteUsd > 0 && <span className="text-xs font-bold text-red-600 dark:text-red-400 bg-red-100 dark:bg-red-900/30 px-2.5 py-1 rounded-lg">- Faltante: ${Number(p.faltanteUsd).toFixed(2)}</span>}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="bg-slate-50 dark:bg-slate-900/50 p-4 rounded-xl border border-slate-200 dark:border-slate-700 mb-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="font-black text-slate-800 dark:text-slate-100 text-3xl">${(p.montoUsd || 0).toFixed(2)}</div>
-                        {p.pagoHibrido && <span className="bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300 px-2 py-0.5 rounded text-[9px] font-black uppercase">Pago Híbrido</span>}
-                      </div>
-                      <div className="font-bold text-emerald-600 dark:text-emerald-400 text-lg mb-1">Bs. {(p.montoVes || 0).toFixed(2)}</div>
-                      <div className="text-[11px] font-bold text-slate-500 mb-3">
-                        Tasa Aplicada: Bs. {p.tasaAplicada || p.tasa || '-'}
-                        {p.tasaValidacion && Number(p.tasaValidacion) !== Number(p.tasaAplicada || p.tasa || 0) && (
-                          <span className="ml-2 text-sky-600 dark:text-sky-400">(Validado a Bs. {p.tasaValidacion})</span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap gap-2">
-                        {p.costoEnvio > 0 && <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800">Despacho: ${p.costoEnvio}</span>}
-                        {p.sobranteUsd > 0 && <span className="text-xs font-bold text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-900/20 px-2.5 py-1 rounded-lg border border-purple-200">+ Sobrante: ${Number(p.sobranteUsd).toFixed(2)}</span>}
-                        {p.faltanteUsd > 0 && <span className="text-xs font-bold text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 px-2.5 py-1 rounded-lg border border-red-200">- Faltante: ${Number(p.faltanteUsd).toFixed(2)}</span>}
-                        {p.descuentoGlobalAplicado > 0 && <span className="text-[10px] font-bold text-pink-600 bg-pink-50 px-2.5 py-1 rounded-lg border border-pink-200 dark:border-pink-800 dark:bg-pink-900/20">Campaña: {p.descuentoGlobalAplicado}%</span>}
-                        {p.descuentoPorcentaje > 0 && <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 dark:bg-emerald-900/20">Asesor: {p.descuentoPorcentaje}%</span>}
-                      </div>
-                    </div>
-                  )}
-
                   {(() => {
-                    if (p.status === 'Anulado' || p.esRegalo) return null;
+                    if (p.status === 'Anulado') {
+                      return (
+                        <div className="bg-slate-100 dark:bg-slate-800 p-4 rounded-xl border border-slate-300 dark:border-slate-600 mb-4 opacity-70">
+                          <div className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1 flex items-center gap-1"><Ban size={12} /> ORDEN ANULADA</div>
+                          <div className="font-black text-slate-400 text-lg line-through">${(p.montoUsd || 0).toFixed(2)}</div>
+                          <div className="text-xs text-red-500 font-bold mt-2 leading-tight">Motivo: {p.motivoAnulacion || 'Cancelado por el Administrador'}</div>
+                        </div>
+                      );
+                    }
+                    if (p.esRegalo) {
+                      return (
+                        <div className="font-black text-purple-600 dark:text-purple-400 text-lg flex items-center gap-2 bg-purple-50 dark:bg-purple-900/20 p-4 rounded-xl mb-4"><Gift size={20} /> REGALO VIP</div>
+                      );
+                    }
+
                     const tieneDesg = tieneDesglosePagos(p);
                     const pagoInfo = analizarPagoPedido(p, config?.tasaDia || 1);
                     const difTotal = Math.abs(pagoInfo.totalRecaudadoUsd - (p.montoUsd || 0)) >= 0.01;
-                    if (!tieneDesg && !difTotal) return null;
+                    const mostrarBadgeMetodo = p.status !== 'Pendiente' && (tieneDesg || Boolean(p.metodoPagoValidado));
+                    const etiquetaMetodo = pagoInfo.metodoPagoLabel || p.metodoPagoValidado || '';
+                    const badgeColorClass = pagoInfo.esHibrido
+                      ? 'bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300'
+                      : pagoInfo.metodoPagoCodigo === 'PUNTO_VENTA'
+                        ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300'
+                        : pagoInfo.metodoPagoCodigo === 'EFECTIVO_USD' || pagoInfo.metodoPagoCodigo === 'EFECTIVO_BS'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
+                          : pagoInfo.metodoPagoCodigo === 'TDC'
+                            ? 'bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300'
+                            : pagoInfo.metodoPagoCodigo === 'ZELLE'
+                              ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300'
+                              : pagoInfo.metodoPagoCodigo === 'BINANCE'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300'
+                                : 'bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-300';
 
                     return (
-                      <div className="mb-4 bg-teal-50/70 dark:bg-teal-900/20 p-3 rounded-xl border border-teal-200 dark:border-teal-800">
-                        <div className="text-[10px] font-black uppercase text-teal-700 dark:text-teal-300 mb-2 flex items-center justify-between gap-2">
-                          <span>{p.pagoHibrido ? 'Desglose de Pago Híbrido / Validado' : 'Detalles de Pago Validado'}</span>
-                          {difTotal && (
-                            <span className="bg-slate-900 text-white dark:bg-sky-600 px-2 py-0.5 rounded text-[10px]">
-                              Cobrado Real: ${pagoInfo.totalRecaudadoUsd.toFixed(2)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {pagoInfo.zelleUsd > 0 && <span className="text-[10px] font-bold text-purple-700 bg-purple-50 px-2 py-1 rounded border border-purple-200 shadow-sm">Zelle: ${round2(pagoInfo.zelleUsd).toFixed(2)}</span>}
-                          {pagoInfo.binanceUsd > 0 && <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-1 rounded border border-amber-200 shadow-sm">Binance: ${round2(pagoInfo.binanceUsd).toFixed(2)}</span>}
-                          {pagoInfo.pagoMovilBs > 0 && <span className="text-[10px] font-bold text-sky-800 bg-sky-50 px-2 py-1 rounded border border-sky-200 shadow-sm">Pago Móvil/Transf: Bs {round2(pagoInfo.pagoMovilBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</span>}
-                          {pagoInfo.puntoVentaBs > 0 && <span className="text-[10px] font-bold text-slate-700 bg-white px-2 py-1 rounded border shadow-sm">Punto: Bs {round2(pagoInfo.puntoVentaBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</span>}
-                          {pagoInfo.efectivoUsd > 0 && <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200 shadow-sm">Efectivo: ${round2(pagoInfo.efectivoUsd).toFixed(2)}</span>}
-                          {pagoInfo.efectivoBs > 0 && <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200 shadow-sm">Efectivo: Bs {round2(pagoInfo.efectivoBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</span>}
-                          {pagoInfo.tarjetaCreditoBs > 0 && (
-                            <span className="text-[10px] font-bold text-orange-700 bg-orange-50 px-2 py-1 rounded border border-orange-200 shadow-sm">
-                              TDC (+15%): Bs {round2(pagoInfo.tarjetaCreditoBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })}
-                              {pagoInfo.recargoTdcUsd > 0 && ` (+$${round2(pagoInfo.recargoTdcUsd).toFixed(2)} recargo)`}
-                            </span>
-                          )}
-                          {pagoInfo.vueltoUsd > 0 && <span className="text-[10px] font-bold text-red-700 bg-red-50 px-2 py-1 rounded border border-red-200 shadow-sm">Vuelto Dado: -${round2(pagoInfo.vueltoUsd).toFixed(2)}</span>}
-                          {pagoInfo.vueltoBs > 0 && <span className="text-[10px] font-bold text-red-700 bg-red-50 px-2 py-1 rounded border border-red-200 shadow-sm">Vuelto Dado: -Bs {round2(pagoInfo.vueltoBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</span>}
-                        </div>
-                      </div>
+                      <>
+                        {p.moneda === 'ZELLE' ? (
+                          <div className="bg-purple-50 dark:bg-purple-900/20 p-4 rounded-xl border border-purple-200 dark:border-purple-800 mb-4">
+                            <div className="text-[10px] font-black text-purple-600 dark:text-purple-400 uppercase tracking-widest mb-1 flex items-center justify-between gap-2 flex-wrap">
+                              <span>{p.esAbono ? 'Abono Vía Zelle' : 'Pago Vía Zelle'}</span>
+                              {mostrarBadgeMetodo && etiquetaMetodo && (
+                                <span className={`${badgeColorClass} px-2 py-0.5 rounded text-[9px] font-black uppercase`}>{etiquetaMetodo}</span>
+                              )}
+                            </div>
+                            <div className="font-black text-purple-800 dark:text-purple-300 text-3xl">${(p.montoUsd || 0).toFixed(2)}</div>
+                            {p.tasaValidacion && <div className="text-[11px] font-bold text-purple-600/80 dark:text-purple-300/80 mt-0.5">Tasa Validación: Bs. {p.tasaValidacion}</div>}
+
+                            <div className="flex flex-wrap gap-2 mt-3">
+                              {p.costoEnvio > 0 && <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/30 px-2.5 py-1 rounded-lg">Incluye Despacho: ${p.costoEnvio}</span>}
+                              {p.sobranteUsd > 0 && <span className="text-xs font-bold text-purple-600 dark:text-purple-400 bg-purple-100 dark:bg-purple-900/30 px-2.5 py-1 rounded-lg">+ Sobrante: ${Number(p.sobranteUsd).toFixed(2)}</span>}
+                              {p.faltanteUsd > 0 && <span className="text-xs font-bold text-red-600 dark:text-red-400 bg-red-100 dark:bg-red-900/30 px-2.5 py-1 rounded-lg">- Faltante: ${Number(p.faltanteUsd).toFixed(2)}</span>}
+                            </div>
+                          </div>
+                        ) : p.moneda === 'BINANCE' ? (
+                          <div className="bg-amber-50 dark:bg-amber-900/20 p-4 rounded-xl border border-amber-200 dark:border-amber-800 mb-4">
+                            <div className="text-[10px] font-black text-amber-700 dark:text-amber-400 uppercase tracking-widest mb-1 flex items-center justify-between gap-2 flex-wrap">
+                              <span>{p.esAbono ? 'Abono Vía Binance (USDT)' : 'Pago Vía Binance (USDT)'}</span>
+                              {mostrarBadgeMetodo && etiquetaMetodo && (
+                                <span className={`${badgeColorClass} px-2 py-0.5 rounded text-[9px] font-black uppercase`}>{etiquetaMetodo}</span>
+                              )}
+                            </div>
+                            <div className="font-black text-amber-800 dark:text-amber-300 text-3xl">${(p.montoUsd || 0).toFixed(2)}</div>
+                            {p.tasaValidacion && <div className="text-[11px] font-bold text-amber-700/80 dark:text-amber-300/80 mt-0.5">Tasa Validación: Bs. {p.tasaValidacion}</div>}
+
+                            <div className="flex flex-wrap gap-2 mt-3">
+                              {p.costoEnvio > 0 && <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/30 px-2.5 py-1 rounded-lg">Incluye Despacho: ${p.costoEnvio}</span>}
+                              {p.sobranteUsd > 0 && <span className="text-xs font-bold text-purple-600 dark:text-purple-400 bg-purple-100 dark:bg-purple-900/30 px-2.5 py-1 rounded-lg">+ Sobrante: ${Number(p.sobranteUsd).toFixed(2)}</span>}
+                              {p.faltanteUsd > 0 && <span className="text-xs font-bold text-red-600 dark:text-red-400 bg-red-100 dark:bg-red-900/30 px-2.5 py-1 rounded-lg">- Faltante: ${Number(p.faltanteUsd).toFixed(2)}</span>}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="bg-slate-50 dark:bg-slate-900/50 p-4 rounded-xl border border-slate-200 dark:border-slate-700 mb-4">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="font-black text-slate-800 dark:text-slate-100 text-3xl">${(p.montoUsd || 0).toFixed(2)}</div>
+                              {mostrarBadgeMetodo && etiquetaMetodo && (
+                                <span className={`${badgeColorClass} px-2 py-0.5 rounded text-[9px] font-black uppercase`}>{etiquetaMetodo}</span>
+                              )}
+                            </div>
+                            <div className="font-bold text-emerald-600 dark:text-emerald-400 text-lg mb-1">Bs. {(p.montoVes || 0).toFixed(2)}</div>
+                            <div className="text-[11px] font-bold text-slate-500 mb-3">
+                              Tasa Aplicada: Bs. {p.tasaAplicada || p.tasa || '-'}
+                              {p.tasaValidacion && Number(p.tasaValidacion) !== Number(p.tasaAplicada || p.tasa || 0) && (
+                                <span className="ml-2 text-sky-600 dark:text-sky-400">(Validado a Bs. {p.tasaValidacion})</span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap gap-2">
+                              {p.costoEnvio > 0 && <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800">Despacho: ${p.costoEnvio}</span>}
+                              {p.sobranteUsd > 0 && <span className="text-xs font-bold text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-900/20 px-2.5 py-1 rounded-lg border border-purple-200">+ Sobrante: ${Number(p.sobranteUsd).toFixed(2)}</span>}
+                              {p.faltanteUsd > 0 && <span className="text-xs font-bold text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 px-2.5 py-1 rounded-lg border border-red-200">- Faltante: ${Number(p.faltanteUsd).toFixed(2)}</span>}
+                              {p.descuentoGlobalAplicado > 0 && <span className="text-[10px] font-bold text-pink-600 bg-pink-50 px-2.5 py-1 rounded-lg border border-pink-200 dark:border-pink-800 dark:bg-pink-900/20">Campaña: {p.descuentoGlobalAplicado}%</span>}
+                              {p.descuentoPorcentaje > 0 && <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 dark:bg-emerald-900/20">Asesor: {p.descuentoPorcentaje}%</span>}
+                            </div>
+                          </div>
+                        )}
+
+                        {(tieneDesg || difTotal) && (
+                          <div className="mb-4 bg-teal-50/70 dark:bg-teal-900/20 p-3 rounded-xl border border-teal-200 dark:border-teal-800">
+                            <div className="text-[10px] font-black uppercase text-teal-700 dark:text-teal-300 mb-2 flex items-center justify-between gap-2">
+                              <span>{pagoInfo.esHibrido ? 'Desglose de Pago Híbrido' : `Pago Validado · ${etiquetaMetodo || 'Detalle'}`}</span>
+                              {difTotal && (
+                                <span className="bg-slate-900 text-white dark:bg-sky-600 px-2 py-0.5 rounded text-[10px]">
+                                  Cobrado Real: ${pagoInfo.totalRecaudadoUsd.toFixed(2)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {pagoInfo.zelleUsd > 0 && <span className="text-[10px] font-bold text-purple-700 bg-purple-50 px-2 py-1 rounded border border-purple-200 shadow-sm">Zelle: ${round2(pagoInfo.zelleUsd).toFixed(2)}</span>}
+                              {pagoInfo.binanceUsd > 0 && <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-1 rounded border border-amber-200 shadow-sm">Binance: ${round2(pagoInfo.binanceUsd).toFixed(2)}</span>}
+                              {pagoInfo.pagoMovilBs > 0 && <span className="text-[10px] font-bold text-sky-800 bg-sky-50 px-2 py-1 rounded border border-sky-200 shadow-sm">Pago Móvil/Transf: Bs {round2(pagoInfo.pagoMovilBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</span>}
+                              {pagoInfo.puntoVentaBs > 0 && <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-2 py-1 rounded border border-indigo-200 shadow-sm">Punto de Venta: Bs {round2(pagoInfo.puntoVentaBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</span>}
+                              {pagoInfo.efectivoUsd > 0 && <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200 shadow-sm">Divisas Efectivo: ${round2(pagoInfo.efectivoUsd).toFixed(2)}</span>}
+                              {pagoInfo.efectivoBs > 0 && <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200 shadow-sm">Efectivo Bs: Bs {round2(pagoInfo.efectivoBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</span>}
+                              {pagoInfo.tarjetaCreditoBs > 0 && (
+                                <span className="text-[10px] font-bold text-orange-700 bg-orange-50 px-2 py-1 rounded border border-orange-200 shadow-sm">
+                                  TDC (+15%): Bs {round2(pagoInfo.tarjetaCreditoBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })}
+                                  {pagoInfo.recargoTdcUsd > 0 && ` (+$${round2(pagoInfo.recargoTdcUsd).toFixed(2)} recargo)`}
+                                </span>
+                              )}
+                              {pagoInfo.vueltoUsd > 0 && <span className="text-[10px] font-bold text-red-700 bg-red-50 px-2 py-1 rounded border border-red-200 shadow-sm">Vuelto Dado: -${round2(pagoInfo.vueltoUsd).toFixed(2)}</span>}
+                              {pagoInfo.vueltoBs > 0 && <span className="text-[10px] font-bold text-red-700 bg-red-50 px-2 py-1 rounded border border-red-200 shadow-sm">Vuelto Dado: -Bs {round2(pagoInfo.vueltoBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</span>}
+                            </div>
+                          </div>
+                        )}
+                      </>
                     );
                   })()}
 
@@ -1324,14 +1360,14 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
                     onClick={() => setModalValidacion(p => ({ ...p, modoPago: 'simple' }))}
                     className={`py-2.5 px-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${modalValidacion.modoPago === 'simple' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-300 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}
                   >
-                    Pago Simple (1 método)
+                    Pago Único (1 método)
                   </button>
                   <button
                     type="button"
                     onClick={() => setModalValidacion(p => ({ ...p, modoPago: 'hibrido' }))}
                     className={`py-2.5 px-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${modalValidacion.modoPago === 'hibrido' ? 'bg-teal-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}
                   >
-                    Pago Híbrido / Presencial / TDC
+                    Pago Híbrido / Combinado
                   </button>
                 </div>
 
@@ -1435,6 +1471,17 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
                         <span className="text-slate-800 dark:text-slate-100">Total Real a Reportes:</span>
                         <span className="text-lg text-slate-900 dark:text-white">${resumenLive.totalRecaudadoUsd.toFixed(2)}</span>
                       </div>
+                      {resumenLive.hayAlgunPago && (() => {
+                        const detLive = detectarMetodoPagoResumen({ ...resumenLive, moneda: pedidoM.moneda });
+                        return (
+                          <div className="flex justify-between items-center text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                            <span>Se registrará como:</span>
+                            <span className={`px-2 py-0.5 rounded uppercase text-[10px] font-black ${detLive.esHibrido ? 'bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300' : 'bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-300'}`}>
+                              {detLive.metodoPagoLabel} ({detLive.canalesActivos} {detLive.canalesActivos === 1 ? 'método' : 'métodos'})
+                            </span>
+                          </div>
+                        );
+                      })()}
                       <div className="pt-1">
                         {resumenLive.faltanteUsd > 0 ? (
                           <div className="text-xs font-black text-red-700 dark:text-red-300">
@@ -1453,52 +1500,112 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
                     </div>
                   </div>
                 ) : (
-                  <div className="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
-                    <label className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 block">¿Diferencia en el pago? (Sobrante/Faltante)</label>
-                    <div className="flex flex-wrap sm:flex-nowrap gap-3">
-                      <label className={`flex-1 flex items-center justify-center gap-2 p-2.5 rounded-xl border-2 cursor-pointer font-bold text-xs transition-colors ${modalValidacion.tipoDiferencia === 'ninguno' ? 'bg-sky-50 border-sky-500 text-sky-700 dark:bg-sky-900/30 dark:border-sky-500 dark:text-sky-300' : 'bg-white border-slate-200 text-slate-500 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-400'}`}>
-                        <input type="radio" className="hidden" checked={modalValidacion.tipoDiferencia === 'ninguno'} onChange={() => setModalValidacion(p => ({ ...p, tipoDiferencia: 'ninguno' }))} />
-                        Pago Exacto
-                      </label>
-                      <label className={`flex-1 flex items-center justify-center gap-2 p-2.5 rounded-xl border-2 cursor-pointer font-bold text-xs transition-colors ${modalValidacion.tipoDiferencia === 'sobrante' ? 'bg-purple-50 border-purple-500 text-purple-700 dark:bg-purple-900/30 dark:border-purple-500 dark:text-purple-300' : 'bg-white border-slate-200 text-slate-500 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-400'}`}>
-                        <input type="radio" className="hidden" checked={modalValidacion.tipoDiferencia === 'sobrante'} onChange={() => setModalValidacion(p => ({ ...p, tipoDiferencia: 'sobrante' }))} />
-                        Sobrante
-                      </label>
-                      <label className={`flex-1 flex items-center justify-center gap-2 p-2.5 rounded-xl border-2 cursor-pointer font-bold text-xs transition-colors ${modalValidacion.tipoDiferencia === 'faltante' ? 'bg-red-50 border-red-500 text-red-700 dark:bg-red-900/30 dark:border-red-500 dark:text-red-300' : 'bg-white border-slate-200 text-slate-500 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-400'}`}>
-                        <input type="radio" className="hidden" checked={modalValidacion.tipoDiferencia === 'faltante'} onChange={() => setModalValidacion(p => ({ ...p, tipoDiferencia: 'faltante' }))} />
-                        Faltante
-                      </label>
-                    </div>
+                  (() => {
+                    const previewUnico = construirPagoUnico({
+                      metodo: modalValidacion.metodoPagoUnico || 'PAGO_MOVIL',
+                      montoPedidoUsd,
+                      tasa: tasaModal,
+                      tipoDiferencia: modalValidacion.tipoDiferencia,
+                      montoDiferencia: modalValidacion.montoDiferencia,
+                      monedaDiferencia: modalValidacion.monedaDiferencia
+                    });
+                    const resUnico = previewUnico.resumen;
 
-                    {modalValidacion.tipoDiferencia !== 'ninguno' && (
-                      <div className="space-y-2 animate-in fade-in slide-in-from-top-2">
-                        <div className="flex gap-3">
-                          <input type="number" step="0.01" value={modalValidacion.montoDiferencia} onChange={e => setModalValidacion(prev => ({ ...prev, montoDiferencia: e.target.value }))} className="w-full border-2 border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-white p-3 rounded-xl outline-none focus:border-sky-500 font-bold" placeholder="Monto (Ej: 5.50)" />
-                          <select value={modalValidacion.monedaDiferencia} onChange={e => setModalValidacion(prev => ({ ...prev, monedaDiferencia: e.target.value }))} className="w-32 border-2 border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-white p-3 rounded-xl outline-none focus:border-sky-500 font-bold">
-                            <option value="USD">$ USD</option>
-                            <option value="VES">Bs (VES)</option>
-                          </select>
+                    return (
+                      <div className="space-y-4 animate-in fade-in">
+                        {/* Selector del Método Exacto Recibido */}
+                        <div className="bg-white dark:bg-slate-900/60 p-4 rounded-2xl border-2 border-sky-200 dark:border-sky-800/70 space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-[10px] font-black uppercase text-sky-800 dark:text-sky-300 tracking-wider">
+                              ¿Cómo se recibió este pago? (Separación exacta de ingresos)
+                            </label>
+                            <span className="text-[10px] font-black bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded uppercase">
+                              {previewUnico.metodoPagoLabel}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            {METODOS_PAGO_UNICOS.map((m) => {
+                              const activo = (modalValidacion.metodoPagoUnico || 'PAGO_MOVIL') === m.codigo;
+                              return (
+                                <button
+                                  key={m.codigo}
+                                  type="button"
+                                  onClick={() => setModalValidacion((p) => ({ ...p, metodoPagoUnico: m.codigo }))}
+                                  className={`p-2.5 rounded-xl border-2 text-left transition-all text-xs font-black ${
+                                    activo
+                                      ? 'bg-sky-600 text-white border-sky-600 shadow-sm'
+                                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-sky-400'
+                                  }`}
+                                >
+                                  <div>{m.corto}</div>
+                                  <div className={`text-[9px] font-bold mt-0.5 ${activo ? 'text-sky-100' : 'text-slate-400'}`}>
+                                    {m.moneda === 'USD' ? 'Divisas ($)' : 'Bolívares (Bs)'}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {/* Vista previa del monto que entra al canal elegido */}
+                          <div className="bg-slate-50 dark:bg-slate-800/80 p-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs flex flex-wrap justify-between items-center gap-2">
+                            <span className="font-bold text-slate-600 dark:text-slate-300">
+                              Ingresará en <strong className="text-slate-900 dark:text-white">{previewUnico.metodoPagoLabel}</strong>:
+                            </span>
+                            <span className="font-black text-emerald-700 dark:text-emerald-400 text-sm">
+                              {['ZELLE', 'BINANCE', 'EFECTIVO_USD'].includes(modalValidacion.metodoPagoUnico)
+                                ? `$${round2(resUnico.zelleUsd + resUnico.binanceUsd + resUnico.efectivoUsd).toFixed(2)}`
+                                : `Bs. ${round2(resUnico.ventasVesBruto).toLocaleString('es-VE', { minimumFractionDigits: 2 })}`}
+                              {resUnico.recargoTdcUsd > 0 && (
+                                <span className="ml-2 text-orange-600 dark:text-orange-400 text-[11px]">
+                                  (incl. +15%: +${round2(resUnico.recargoTdcUsd).toFixed(2)})
+                                </span>
+                              )}
+                            </span>
+                          </div>
                         </div>
-                        {parseNumero(modalValidacion.montoDiferencia) > 0 && (() => {
-                          const difNum = parseNumero(modalValidacion.montoDiferencia);
-                          const difUsd = modalValidacion.monedaDiferencia === 'VES'
-                            ? (tasaModal > 0 ? difNum / tasaModal : 0)
-                            : difNum;
-                          const totalAjustado = Math.max(0, montoPedidoUsd + (modalValidacion.tipoDiferencia === 'sobrante' ? difUsd : -difUsd));
-                          return (
-                            <div className="text-xs font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 flex justify-between items-center">
-                              <span>Impacto en Reportes ({modalValidacion.tipoDiferencia === 'sobrante' ? '+' : '-'}${difUsd.toFixed(2)}):</span>
-                              <span className="font-black text-slate-900 dark:text-white">Total Real: ${totalAjustado.toFixed(2)}</span>
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    )}
 
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      💡 ¿El cliente combinó Zelle/Binance con Bs, pagó en efectivo, punto de venta o TDC (+15%)? Usa la pestaña <strong>Pago Híbrido / Presencial / TDC</strong>.
-                    </p>
-                  </div>
+                        <div className="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
+                          <label className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 block">¿Diferencia en el pago? (Sobrante/Faltante)</label>
+                          <div className="flex flex-wrap sm:flex-nowrap gap-3">
+                            <label className={`flex-1 flex items-center justify-center gap-2 p-2.5 rounded-xl border-2 cursor-pointer font-bold text-xs transition-colors ${modalValidacion.tipoDiferencia === 'ninguno' ? 'bg-sky-50 border-sky-500 text-sky-700 dark:bg-sky-900/30 dark:border-sky-500 dark:text-sky-300' : 'bg-white border-slate-200 text-slate-500 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-400'}`}>
+                              <input type="radio" className="hidden" checked={modalValidacion.tipoDiferencia === 'ninguno'} onChange={() => setModalValidacion(p => ({ ...p, tipoDiferencia: 'ninguno' }))} />
+                              Pago Exacto
+                            </label>
+                            <label className={`flex-1 flex items-center justify-center gap-2 p-2.5 rounded-xl border-2 cursor-pointer font-bold text-xs transition-colors ${modalValidacion.tipoDiferencia === 'sobrante' ? 'bg-purple-50 border-purple-500 text-purple-700 dark:bg-purple-900/30 dark:border-purple-500 dark:text-purple-300' : 'bg-white border-slate-200 text-slate-500 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-400'}`}>
+                              <input type="radio" className="hidden" checked={modalValidacion.tipoDiferencia === 'sobrante'} onChange={() => setModalValidacion(p => ({ ...p, tipoDiferencia: 'sobrante' }))} />
+                              Sobrante
+                            </label>
+                            <label className={`flex-1 flex items-center justify-center gap-2 p-2.5 rounded-xl border-2 cursor-pointer font-bold text-xs transition-colors ${modalValidacion.tipoDiferencia === 'faltante' ? 'bg-red-50 border-red-500 text-red-700 dark:bg-red-900/30 dark:border-red-500 dark:text-red-300' : 'bg-white border-slate-200 text-slate-500 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-400'}`}>
+                              <input type="radio" className="hidden" checked={modalValidacion.tipoDiferencia === 'faltante'} onChange={() => setModalValidacion(p => ({ ...p, tipoDiferencia: 'faltante' }))} />
+                              Faltante
+                            </label>
+                          </div>
+
+                          {modalValidacion.tipoDiferencia !== 'ninguno' && (
+                            <div className="space-y-2 animate-in fade-in slide-in-from-top-2">
+                              <div className="flex gap-3">
+                                <input type="number" step="0.01" value={modalValidacion.montoDiferencia} onChange={e => setModalValidacion(prev => ({ ...prev, montoDiferencia: e.target.value }))} className="w-full border-2 border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-white p-3 rounded-xl outline-none focus:border-sky-500 font-bold" placeholder="Monto (Ej: 5.50)" />
+                                <select value={modalValidacion.monedaDiferencia} onChange={e => setModalValidacion(prev => ({ ...prev, monedaDiferencia: e.target.value }))} className="w-32 border-2 border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-white p-3 rounded-xl outline-none focus:border-sky-500 font-bold">
+                                  <option value="USD">$ USD</option>
+                                  <option value="VES">Bs (VES)</option>
+                                </select>
+                              </div>
+                              {parseNumero(modalValidacion.montoDiferencia) > 0 && (
+                                <div className="text-xs font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 flex justify-between items-center">
+                                  <span>Total Real a Reportes:</span>
+                                  <span className="font-black text-slate-900 dark:text-white">${resUnico.totalRecaudadoUsd.toFixed(2)}</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            💡 Si el cliente combinó <strong>2 o más métodos de pago</strong> (o se entregó vuelto), usa la pestaña <strong>Pago Híbrido / Combinado</strong>.
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })()
                 )}
 
                 <div>

@@ -64,6 +64,13 @@ export function compactarBorradorCotizacion(draft) {
   if (draft.costoEnvio && String(draft.costoEnvio).trim() !== '' && Number(draft.costoEnvio) > 0) {
     out.ce = String(draft.costoEnvio).trim();
   }
+  if (draft.zonaDelivery && draft.zonaDelivery.nombre) {
+    out.zd = {
+      id: String(draft.zonaDelivery.id || ''),
+      n: String(draft.zonaDelivery.nombre).trim().slice(0, 80),
+      p: Number(draft.zonaDelivery.precio) || 0
+    };
+  }
   if (
     draft.mensajeValidez !== undefined &&
     String(draft.mensajeValidez).trim() !== DEFAULT_MENSAJE_VALIDEZ
@@ -116,6 +123,9 @@ export function expandirBorradorCotizacion(raw) {
     tipoEnvio: raw.te || 'ninguno',
     agenciaEnvio: raw.ag || '',
     costoEnvio: raw.ce || '',
+    zonaDelivery: raw.zd
+      ? { id: raw.zd.id || '', nombre: raw.zd.n || '', precio: Number(raw.zd.p) || 0 }
+      : null,
     mensajeValidez: raw.mv !== undefined ? raw.mv : DEFAULT_MENSAJE_VALIDEZ
   };
 }

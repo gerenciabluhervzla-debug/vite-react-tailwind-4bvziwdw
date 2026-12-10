@@ -1,8 +1,13 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Store, Bike, Package, Printer, Camera, CheckCircle, Search, Loader2, ClipboardCheck, ShieldCheck, CheckSquare, Save, FileSpreadsheet, Download, FileOutput, AlertTriangle, MessageSquare, Eye, X } from 'lucide-react';
+import { Store, Bike, Package, Printer, Camera, CheckCircle, Search, Loader2, ClipboardCheck, ShieldCheck, CheckSquare, Save, FileSpreadsheet, Download, FileOutput, AlertTriangle, MessageSquare, Eye, X, Plus } from 'lucide-react';
 import { updateDoc, doc, addDoc, collection, getDocs, query, orderBy, onSnapshot, setDoc, deleteField } from 'firebase/firestore';
 import { URL_GOOGLE_SCRIPT } from '../config/firebase';
-import { compressImage } from '../utils/image';
+import {
+  compressImage,
+  obtenerFotosProductosPedido,
+  agregarFotoProductoLista,
+  eliminarFotoProductoLista
+} from '../utils/image';
 import { BRAND_LOGO, ROLES } from '../config/constants';
 import { obtenerEventosStockMovimiento } from '../utils/movimientos';
 
@@ -20,6 +25,7 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
   const [subiendoFotoId, setSubiendoFotoId] = useState(null);
   const [vista, setVista] = useState('pendientes'); 
   const [previewImage, setPreviewImage] = useState(null);
+  const [modalSinFoto, setModalSinFoto] = useState(null); // { pedido, motivo, guardando }
   
   // Estados para Auditoría y Conteo Físico
   const [cierresGuardados, setCierresGuardados] = useState([]);
@@ -228,24 +234,107 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
   };
 
   const subirFotoEntrega = async (e, pedido) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !URL_GOOGLE_SCRIPT) return;
     setSubiendoFotoId(pedido.id);
     try {
+      const fotosActuales = obtenerFotosProductosPedido(pedido);
+      const sufijo = fotosActuales.length > 0 ? `_${fotosActuales.length + 1}` : '';
       const base64Data = await compressImage(file, 800, 0.7);
-      const response = await fetch(URL_GOOGLE_SCRIPT, { method: 'POST', body: JSON.stringify({ tokenSecreto: "BLUHER_SECURE_TOKEN_2026", fileName: `Recepcion_${pedido.id}.jpg`, mimeType: 'image/jpeg', data: base64Data }) });
+      const response = await fetch(URL_GOOGLE_SCRIPT, {
+        method: 'POST',
+        body: JSON.stringify({
+          tokenSecreto: import.meta.env.VITE_UPLOAD_TOKEN || "BLUHER_SECURE_TOKEN_2026",
+          fileName: `Recepcion_${pedido.id}${sufijo}.jpg`,
+          mimeType: 'image/jpeg',
+          data: base64Data
+        })
+      });
       const result = await response.json();
-      if (result.url) await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'pedidos', pedido.id), { linkFotoProductos: result.url });
+      if (result.url) {
+        const { fotosProductos, linkFotoProductos } = agregarFotoProductoLista(fotosActuales, result.url);
+        await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'pedidos', pedido.id), {
+          linkFotoProductos,
+          fotosProductos
+        });
+        loggear('FOTO_ENTREGA_RECEPCION', `Recepción agregó foto #${fotosProductos.length} para ${pedido.clienteNombre}`);
+      }
     } catch(err) { console.error(err); } finally { setSubiendoFotoId(null); }
   };
 
+  const eliminarFotoEntrega = (pedido, idx) => {
+    const fotosActuales = obtenerFotosProductosPedido(pedido);
+    dialogs.confirm(
+      `¿Deseas quitar la foto #${idx + 1} del paquete de ${pedido.clienteNombre}?`,
+      async () => {
+        try {
+          const { fotosProductos, linkFotoProductos } = eliminarFotoProductoLista(fotosActuales, idx);
+          await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'pedidos', pedido.id), {
+            fotosProductos,
+            linkFotoProductos
+          });
+          loggear('FOTO_ENTREGA_ELIMINADA', `Recepción quitó foto #${idx + 1} del paquete de ${pedido.clienteNombre}`);
+        } catch (err) {
+          console.error(err);
+        }
+      },
+      'Quitar Foto'
+    );
+  };
+
   const marcarComoEntregado = async (pedido) => {
-    if (!pedido.linkFotoProductos) return dialogs.alert("Toma la foto del paquete primero.", "Foto Requerida");
+    const fotosPaquete = obtenerFotosProductosPedido(pedido);
+    if (fotosPaquete.length === 0) return dialogs.alert("Toma la foto del paquete primero, o usa la opción de cerrar sin foto dejando el motivo.", "Foto Requerida");
     dialogs.confirm(`¿Confirmas que este paquete ha sido entregado?`, async () => {
-       try { await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'pedidos', pedido.id), { status: 'Despachado', fechaEntregaFisica: Date.now() });
+       try { await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'pedidos', pedido.id), { status: 'Despachado', fechaEntregaFisica: Date.now(), entregadoPor: perfil?.nombre || 'Recepción' });
        loggear('PAQUETE_ENTREGADO', `Recepción procesó la entrega de: ${pedido.clienteNombre}`);
        } catch(e) { console.error(e); }
     });
+  };
+
+  const abrirModalEntregaSinFoto = (pedido) => {
+    setModalSinFoto({
+      pedido,
+      motivo: '',
+      guardando: false
+    });
+  };
+
+  const confirmarEntregaSinFoto = async () => {
+    if (!modalSinFoto || modalSinFoto.guardando) return;
+    const motivoLimpio = (modalSinFoto.motivo || '').trim();
+    if (motivoLimpio.length < 5) {
+      return dialogs.alert('Debes escribir un mensaje explicando por qué se cierra la entrega sin foto (mínimo 5 caracteres).', 'Motivo Obligatorio');
+    }
+
+    setModalSinFoto(prev => (prev ? { ...prev, guardando: true } : prev));
+    try {
+      const pedido = modalSinFoto.pedido;
+      const autorNombre = perfil?.nombre || 'Recepción';
+      const notasExistentes = Array.isArray(pedido.notasAuditoria) ? pedido.notasAuditoria : [];
+      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'pedidos', pedido.id), {
+        status: 'Despachado',
+        fechaEntregaFisica: Date.now(),
+        entregadoSinFoto: true,
+        motivoSinFoto: motivoLimpio,
+        entregadoPor: autorNombre,
+        notasAuditoria: [
+          ...notasExistentes,
+          {
+            fecha: Date.now(),
+            texto: `ENTREGA SIN FOTO (Recepción): ${motivoLimpio}`,
+            autor: autorNombre
+          }
+        ]
+      });
+      loggear('PAQUETE_ENTREGADO_SIN_FOTO', `Recepción cerró entrega sin foto de ${pedido.clienteNombre}. Motivo: ${motivoLimpio}`);
+      setModalSinFoto(null);
+    } catch (e) {
+      console.error(e);
+      dialogs.alert('Error al registrar la entrega sin foto.', 'Error');
+      setModalSinFoto(prev => (prev ? { ...prev, guardando: false } : prev));
+    }
   };
 
   const devolverAPorEntregar = async (pedido) => {
@@ -253,7 +342,10 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
       try {
         await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'pedidos', pedido.id), {
           status: 'Validado',
-          fechaEntregaFisica: deleteField()
+          fechaEntregaFisica: deleteField(),
+          entregadoSinFoto: deleteField(),
+          motivoSinFoto: deleteField(),
+          entregadoPor: deleteField()
         });
         loggear('ENTREGA_REVERTIDA_RECEPCION', `Recepción devolvió a Validado el pedido de: ${pedido.clienteNombre}`);
       } catch (e) { console.error(e); }
@@ -504,8 +596,20 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
 
   const renderTarjetaPedido = (p) => {
     const urlValidacion = p.linkComprobante || p.fotoPago || p.comprobantePago || "";
-    const urlProductoFinal = p.linkFotoProductos || ""; 
+    const fotosPaquete = obtenerFotosProductosPedido(p);
     const urlExtracto = p.linkExtracto || p.extractoBancario || p.fotoExtracto || "";
+    const imagenesTarjeta = [
+      ...(typeof urlValidacion === 'string' && urlValidacion.startsWith('http') ? [{ url: urlValidacion, txt: 'Pago', esPaquete: false }] : []),
+      ...(typeof urlExtracto === 'string' && urlExtracto.startsWith('http') ? [{ url: urlExtracto, txt: 'Extracto', esPaquete: false }] : []),
+      ...fotosPaquete
+        .filter((u) => typeof u === 'string' && u.startsWith('http'))
+        .map((url, idx) => ({
+          url,
+          txt: fotosPaquete.length > 1 ? `Paq. #${idx + 1}` : 'Paquete',
+          esPaquete: true,
+          idxPaquete: idx
+        }))
+    ];
 
     return (
       <div key={p.id} className={`relative bg-slate-50 dark:bg-slate-800/50 p-5 rounded-3xl border-2 transition-all shadow-sm flex flex-col h-full ${p.status === 'Despachado' ? 'border-emerald-200 dark:border-emerald-800/50 opacity-80' : p.tipoDespacho === 'Delivery' ? 'border-fuchsia-200 dark:border-fuchsia-800/50' : 'border-purple-200 dark:border-purple-800/50'}`}>
@@ -549,22 +653,43 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
         </div>
 
         <div className="flex flex-wrap gap-2.5 mb-4 bg-white dark:bg-slate-950 p-2 rounded-xl border border-slate-100 dark:border-slate-800/60 justify-center">
-           {[ {url: urlValidacion, txt: 'Pago'}, {url: urlExtracto, txt: 'Extracto'}, {url: urlProductoFinal, txt: 'Paquete'} ].map(img => (
-              (typeof img.url === 'string' && img.url.startsWith('http')) && (
-                 <div key={img.txt} className="flex flex-col items-center gap-0.5">
-                    <span className="text-[8px] font-black text-slate-400 uppercase">{img.txt}</span>
-                    <div onClick={() => setPreviewImage(img.url)} className="block w-11 h-11 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 hover:scale-105 transition-all shadow-sm cursor-pointer">
-                       <img src={getDirectUrl(img.url)} alt={img.txt} className="w-full h-full object-cover" onError={(e)=>{e.target.parentNode.style.display='none'}}/>
-                    </div>
+           {imagenesTarjeta.map((img, i) => (
+              <div key={`${img.txt}_${i}`} className="flex flex-col items-center gap-0.5 relative">
+                 <span className="text-[8px] font-black text-slate-400 uppercase">{img.txt}</span>
+                 <div onClick={() => setPreviewImage(img.url)} className="block w-11 h-11 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 hover:scale-105 transition-all shadow-sm cursor-pointer">
+                    <img src={getDirectUrl(img.url)} alt={img.txt} className="w-full h-full object-cover" onError={(e)=>{e.target.parentNode.style.display='none'}}/>
                  </div>
-              )
+                 {img.esPaquete && (p.status !== 'Despachado' || fotosPaquete.length > 1) && (
+                   <button
+                     type="button"
+                     onClick={(ev) => { ev.stopPropagation(); eliminarFotoEntrega(p, img.idxPaquete); }}
+                     className="absolute top-2 -right-1.5 bg-red-600 hover:bg-red-700 text-white w-4 h-4 rounded-full flex items-center justify-center shadow"
+                     title={`Quitar ${img.txt}`}
+                   >
+                     <X size={9} />
+                   </button>
+                 )}
+              </div>
            ))}
         </div>
 
         <div className="mt-auto pt-3 border-t border-slate-200 dark:border-slate-700 flex flex-col gap-2.5">
            {p.status === 'Despachado' ? (
               <div className="flex flex-col gap-2">
-                <div className="bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 font-black text-xs uppercase py-2.5 rounded-xl flex justify-center items-center gap-2 border border-emerald-200 dark:border-emerald-800/50"><CheckCircle size={15}/> Entregado</div>
+                <div className="bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 font-black text-xs uppercase py-2.5 rounded-xl flex justify-center items-center gap-2 border border-emerald-200 dark:border-emerald-800/50">
+                  <CheckCircle size={15}/> {p.entregadoSinFoto ? 'Entregado (Sin Foto)' : 'Entregado'}
+                </div>
+                {(p.entregadoSinFoto || p.motivoSinFoto) && (
+                  <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/60 p-2.5 rounded-xl text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-1.5">
+                    <MessageSquare size={13} className="shrink-0 mt-0.5 text-amber-600" />
+                    <span><strong>Motivo sin foto:</strong> {p.motivoSinFoto || 'Cerrado con excepción operativa.'}</span>
+                  </div>
+                )}
+                <label className="bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-purple-700 dark:text-purple-300 font-bold py-1.5 px-3 rounded-lg flex items-center justify-center gap-1.5 text-[11px] cursor-pointer transition-colors">
+                  {subiendoFotoId === p.id ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+                  Agregar foto adicional
+                  <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => subirFotoEntrega(e, p)} disabled={subiendoFotoId === p.id} />
+                </label>
                 {[ROLES.ADMIN, ROLES.ADMINISTRACION, ROLES.DESPACHO].includes(perfil?.role) && (
                   <button onClick={() => devolverAPorEntregar(p)} className="text-slate-500 hover:text-sky-600 dark:text-slate-400 dark:hover:text-sky-400 text-[11px] font-bold underline decoration-slate-300 transition-colors py-1">
                     Corregir (Devolver a Pendiente Entrega)
@@ -575,13 +700,23 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
               <>
                 <div className="grid grid-cols-2 gap-2">
                    <button onClick={()=>imprimirEtiqueta(p)} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold py-2 rounded-lg flex items-center justify-center gap-1.5 text-xs hover:bg-slate-50 transition-colors"><Printer size={14}/> Etiqueta</button>
-                   <label className={`font-bold py-2 rounded-lg flex items-center justify-center gap-1.5 text-xs transition-colors cursor-pointer border ${p.linkFotoProductos ? 'bg-emerald-50 border-emerald-500 text-emerald-700 dark:bg-emerald-900/30' : 'bg-white border-slate-200 text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300'}`}>
-                      {subiendoFotoId === p.id ? <Loader2 size={14} className="animate-spin"/> : <Camera size={14}/>}
-                      {p.linkFotoProductos ? 'Foto OK' : 'Subir Foto'}
+                   <label className={`font-bold py-2 rounded-lg flex items-center justify-center gap-1.5 text-xs transition-colors cursor-pointer border ${fotosPaquete.length > 0 ? 'bg-emerald-50 border-emerald-500 text-emerald-700 dark:bg-emerald-900/30 hover:bg-emerald-100' : 'bg-white border-slate-200 text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300 hover:bg-slate-50'}`}>
+                      {subiendoFotoId === p.id ? <Loader2 size={14} className="animate-spin"/> : (fotosPaquete.length > 0 ? <Plus size={14}/> : <Camera size={14}/>)}
+                      {fotosPaquete.length > 0 ? `Foto (${fotosPaquete.length}) +` : 'Subir Foto'}
                       <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e)=>subirFotoEntrega(e, p)} disabled={subiendoFotoId === p.id}/>
                    </label>
                 </div>
-                <button onClick={()=>marcarComoEntregado(p)} disabled={!p.linkFotoProductos || subiendoFotoId === p.id} className="bg-purple-600 hover:bg-purple-700 text-white font-black py-2.5 rounded-xl flex items-center justify-center gap-2 text-xs transition-colors shadow-md disabled:opacity-50 uppercase tracking-widest"><CheckCircle size={15}/> Marcar Entregado</button>
+                <button onClick={()=>marcarComoEntregado(p)} disabled={fotosPaquete.length === 0 || subiendoFotoId === p.id} className="bg-purple-600 hover:bg-purple-700 text-white font-black py-2.5 rounded-xl flex items-center justify-center gap-2 text-xs transition-colors shadow-md disabled:opacity-50 uppercase tracking-widest"><CheckCircle size={15}/> Marcar Entregado</button>
+                {fotosPaquete.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => abrirModalEntregaSinFoto(p)}
+                    disabled={subiendoFotoId === p.id}
+                    className="bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/20 dark:hover:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70 font-bold py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 text-[11px] transition-colors"
+                  >
+                    <MessageSquare size={13} /> Cerrar sin foto (Dejar motivo)
+                  </button>
+                )}
               </>
            )}
         </div>
@@ -899,6 +1034,84 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
                </div>
             )}
          </>
+       )}
+
+       {/* MODAL CERRAR ENTREGA SIN FOTO (EXCEPCIÓN CON MOTIVO OBLIGATORIO) */}
+       {modalSinFoto && (
+         <div className="fixed inset-0 z-[350] bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in">
+           <div className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-md shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+             <div className="p-5 border-b border-slate-100 dark:border-slate-700 flex justify-between items-center bg-amber-50 dark:bg-amber-950/30">
+               <h3 className="text-base font-black text-amber-900 dark:text-amber-300 flex items-center gap-2">
+                 <AlertTriangle size={18} /> Cerrar Entrega sin Foto
+               </h3>
+               <button
+                 type="button"
+                 onClick={() => !modalSinFoto.guardando && setModalSinFoto(null)}
+                 className="p-1.5 text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-full"
+               >
+                 <X size={18} />
+               </button>
+             </div>
+             <div className="p-5 space-y-4">
+               <div className="bg-slate-50 dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+                 <div className="font-black text-slate-800 dark:text-slate-100">{modalSinFoto.pedido.clienteNombre}</div>
+                 <div className="text-slate-500 font-semibold mt-0.5">{modalSinFoto.pedido.tipoDespacho} · {modalSinFoto.pedido.retiroNombre || modalSinFoto.pedido.direccion || 'Entrega directa'}</div>
+               </div>
+
+               <div>
+                 <label className="text-[10px] font-black uppercase text-slate-500 block mb-1.5">Motivos rápidos (opcional):</label>
+                 <div className="flex flex-wrap gap-1.5">
+                   {[
+                     'Jornada especial de ventas fuera de la oficina (sin foto)',
+                     'Entrega en evento / operativo externo',
+                     'Incidencia de cámara o equipo al entregar'
+                   ].map((preset) => (
+                     <button
+                       key={preset}
+                       type="button"
+                       onClick={() => setModalSinFoto(prev => (prev ? { ...prev, motivo: preset } : prev))}
+                       className="text-[10px] font-bold bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 px-2.5 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800 transition-colors text-left"
+                     >
+                       {preset}
+                     </button>
+                   ))}
+                 </div>
+               </div>
+
+               <div>
+                 <label className="text-[10px] font-black uppercase text-slate-500 block mb-1.5">
+                   Mensaje / Justificación (Obligatorio para auditoría):
+                 </label>
+                 <textarea
+                   rows={3}
+                   value={modalSinFoto.motivo}
+                   onChange={(e) => setModalSinFoto(prev => (prev ? { ...prev, motivo: e.target.value } : prev))}
+                   placeholder="Ej: Jornada especial de ventas fuera de la oficina, entregado personalmente al cliente..."
+                   className="w-full p-3 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold outline-none focus:border-amber-500 resize-none dark:text-white"
+                 />
+               </div>
+             </div>
+             <div className="p-4 border-t border-slate-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 flex justify-end gap-2">
+               <button
+                 type="button"
+                 onClick={() => setModalSinFoto(null)}
+                 disabled={modalSinFoto.guardando}
+                 className="px-4 py-2.5 rounded-xl font-bold text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+               >
+                 Cancelar
+               </button>
+               <button
+                 type="button"
+                 onClick={confirmarEntregaSinFoto}
+                 disabled={modalSinFoto.guardando}
+                 className="px-5 py-2.5 rounded-xl font-black text-xs bg-amber-600 hover:bg-amber-700 text-white shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+               >
+                 {modalSinFoto.guardando ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />}
+                 Confirmar Entrega Sin Foto
+               </button>
+             </div>
+           </div>
+         </div>
        )}
 
        {/* MODAL PARA PREVISUALIZACIÓN DE IMÁGENES COMPLETA */}

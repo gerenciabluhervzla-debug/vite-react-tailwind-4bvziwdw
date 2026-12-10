@@ -2,6 +2,139 @@ export const TDC_RECARGO_RATE = 0.15;
 export const TDC_FACTOR = 1 + TDC_RECARGO_RATE; // 1.15
 const TOLERANCIA_USD = 0.01;
 
+export const METODOS_PAGO_UNICOS = [
+  { codigo: 'PAGO_MOVIL', label: 'Pago Móvil / Transf.', moneda: 'VES', corto: 'Pago Móvil / Transf.' },
+  { codigo: 'PUNTO_VENTA', label: 'Punto de Venta', moneda: 'VES', corto: 'Punto de Venta' },
+  { codigo: 'EFECTIVO_USD', label: 'Divisas en Efectivo', moneda: 'USD', corto: 'Divisas Efectivo ($)' },
+  { codigo: 'EFECTIVO_BS', label: 'Efectivo Bs', moneda: 'VES', corto: 'Efectivo (Bs)' },
+  { codigo: 'ZELLE', label: 'Zelle', moneda: 'USD', corto: 'Zelle ($)' },
+  { codigo: 'BINANCE', label: 'Binance (USDT)', moneda: 'USD', corto: 'Binance (USDT)' },
+  { codigo: 'TDC', label: 'Tarjeta de Crédito (+15%)', moneda: 'VES', corto: 'TDC (+15% Bs)' }
+];
+
+/**
+ * Detecta el método de pago real utilizado a partir de los montos por canal.
+ * Solo marca `esHibrido: true` cuando existen 2 o más canales activos con monto > 0.
+ */
+export function detectarMetodoPagoResumen(pago = {}) {
+  const activos = [];
+  if (parseNumero(pago.zelleUsd) > 0) activos.push({ codigo: 'ZELLE', label: 'Zelle' });
+  if (parseNumero(pago.binanceUsd) > 0) activos.push({ codigo: 'BINANCE', label: 'Binance (USDT)' });
+  if (parseNumero(pago.efectivoUsd) > 0) activos.push({ codigo: 'EFECTIVO_USD', label: 'Divisas en Efectivo' });
+  if (parseNumero(pago.pagoMovilBs) > 0) activos.push({ codigo: 'PAGO_MOVIL', label: 'Pago Móvil / Transf.' });
+  if (parseNumero(pago.puntoVentaBs) > 0) activos.push({ codigo: 'PUNTO_VENTA', label: 'Punto de Venta' });
+  if (parseNumero(pago.tarjetaCreditoBs) > 0) activos.push({ codigo: 'TDC', label: 'Tarjeta de Crédito (+15%)' });
+  if (parseNumero(pago.efectivoBs) > 0) activos.push({ codigo: 'EFECTIVO_BS', label: 'Efectivo Bs' });
+
+  if (activos.length > 1) {
+    return {
+      esHibrido: true,
+      canalesActivos: activos.length,
+      metodoPagoCodigo: 'HIBRIDO',
+      metodoPagoLabel: 'Pago Híbrido'
+    };
+  }
+  if (activos.length === 1) {
+    return {
+      esHibrido: false,
+      canalesActivos: 1,
+      metodoPagoCodigo: activos[0].codigo,
+      metodoPagoLabel: activos[0].label
+    };
+  }
+
+  const mon = String(pago.moneda || '').toUpperCase();
+  if (mon === 'ZELLE') {
+    return { esHibrido: false, canalesActivos: 0, metodoPagoCodigo: 'ZELLE', metodoPagoLabel: 'Zelle' };
+  }
+  if (mon === 'BINANCE') {
+    return { esHibrido: false, canalesActivos: 0, metodoPagoCodigo: 'BINANCE', metodoPagoLabel: 'Binance (USDT)' };
+  }
+  return { esHibrido: false, canalesActivos: 0, metodoPagoCodigo: 'PAGO_MOVIL', metodoPagoLabel: 'Pago Móvil / Transf.' };
+}
+
+/**
+ * Construye el desglose financiero exacto cuando el validador elige un único método de pago
+ * (con soporte de pago exacto, sobrante o faltante, y recargo automático +15% para TDC).
+ */
+export function construirPagoUnico({
+  metodo = 'PAGO_MOVIL',
+  montoPedidoUsd = 0,
+  tasa = 0,
+  tipoDiferencia = 'ninguno',
+  montoDiferencia = 0,
+  monedaDiferencia = 'USD'
+} = {}) {
+  const pedidoUsd = Math.max(0, parseNumero(montoPedidoUsd));
+  const tasaVal = Math.max(0, parseNumero(tasa));
+  const montoDif = Math.max(0, parseNumero(montoDiferencia));
+  const signo = tipoDiferencia === 'sobrante' ? 1 : tipoDiferencia === 'faltante' ? -1 : 0;
+
+  let difUsd = 0;
+  let difBs = 0;
+  if (signo !== 0 && montoDif > 0) {
+    if (monedaDiferencia === 'VES') {
+      difBs = round2(montoDif);
+      difUsd = tasaVal > 0 ? montoDif / tasaVal : 0;
+    } else {
+      difUsd = montoDif;
+      difBs = tasaVal > 0 ? round2(montoDif * tasaVal) : 0;
+    }
+  }
+
+  const canales = {
+    zelleUsd: 0,
+    binanceUsd: 0,
+    efectivoUsd: 0,
+    pagoMovilBs: 0,
+    puntoVentaBs: 0,
+    tarjetaCreditoBs: 0,
+    efectivoBs: 0,
+    vueltoUsd: 0,
+    vueltoBs: 0
+  };
+
+  const esMetodoUsd = ['ZELLE', 'BINANCE', 'EFECTIVO_USD'].includes(metodo);
+
+  if (esMetodoUsd && tipoDiferencia === 'sobrante' && monedaDiferencia === 'VES' && difBs > 0) {
+    // Pago base en divisa + sobrante pagado en Bolívares (Pago Móvil)
+    if (metodo === 'ZELLE') canales.zelleUsd = round2(pedidoUsd);
+    else if (metodo === 'BINANCE') canales.binanceUsd = round2(pedidoUsd);
+    else canales.efectivoUsd = round2(pedidoUsd);
+    canales.pagoMovilBs = difBs;
+  } else if (esMetodoUsd) {
+    const totalUsd = Math.max(0, round2(pedidoUsd + signo * difUsd));
+    if (metodo === 'ZELLE') canales.zelleUsd = totalUsd;
+    else if (metodo === 'BINANCE') canales.binanceUsd = totalUsd;
+    else canales.efectivoUsd = totalUsd;
+  } else {
+    const baseBsExact =
+      tasaVal > 0
+        ? Math.max(0, pedidoUsd * tasaVal + (monedaDiferencia === 'VES' ? signo * difBs : signo * difUsd * tasaVal))
+        : 0;
+    if (metodo === 'PUNTO_VENTA') canales.puntoVentaBs = round2(baseBsExact);
+    else if (metodo === 'EFECTIVO_BS') canales.efectivoBs = round2(baseBsExact);
+    else if (metodo === 'TDC') canales.tarjetaCreditoBs = round2(baseBsExact * TDC_FACTOR);
+    else canales.pagoMovilBs = round2(baseBsExact);
+  }
+
+  const resumen = calcularResumenHibrido({
+    montoPedidoUsd: pedidoUsd,
+    tasa: tasaVal,
+    ...canales
+  });
+
+  const infoMetodo = detectarMetodoPagoResumen({
+    ...resumen,
+    moneda: esMetodoUsd ? metodo : 'VES'
+  });
+
+  return {
+    resumen,
+    ...infoMetodo
+  };
+}
+
 export function round2(val) {
   const num = Number(val);
   if (!Number.isFinite(num)) return 0;
@@ -177,7 +310,7 @@ export function calcularResumenHibrido({
  */
 export function tieneDesglosePagos(p) {
   if (!p) return false;
-  if (p.pagoHibrido) return true;
+  if (p.pagoHibrido || p.pagoDesglosado) return true;
   return (
     parseNumero(p.montoZelleUsd) > 0 ||
     parseNumero(p.montoBinanceUsd) > 0 ||
@@ -203,6 +336,9 @@ export function analizarPagoPedido(p, tasaRespaldo = 0) {
   if (!p || p.esRegalo) {
     return {
       esHibrido: false,
+      canalesActivos: 0,
+      metodoPagoCodigo: p?.esRegalo ? 'REGALO' : 'NINGUNO',
+      metodoPagoLabel: p?.esRegalo ? 'Regalo VIP' : '',
       moneda,
       tasa,
       montoPedidoUsd: 0,
@@ -231,8 +367,8 @@ export function analizarPagoPedido(p, tasaRespaldo = 0) {
     };
   }
 
-  // 1) Pedidos validados con el nuevo modo de pago híbrido / desglose explícito
-  if (p.pagoHibrido) {
+  // 1) Pedidos validados con desglose explícito por canal (único o híbrido)
+  if (p.pagoHibrido || p.pagoDesglosado) {
     const res = calcularResumenHibrido({
       montoPedidoUsd,
       tasa,
@@ -247,20 +383,12 @@ export function analizarPagoPedido(p, tasaRespaldo = 0) {
       vueltoBs: p.vueltoBs
     });
 
-    const canalesActivos = [
-      res.zelleUsd > 0,
-      res.binanceUsd > 0,
-      res.efectivoUsd > 0,
-      res.pagoMovilBs > 0,
-      res.puntoVentaBs > 0,
-      res.tarjetaCreditoBs > 0,
-      res.efectivoBs > 0
-    ].filter(Boolean).length;
+    const infoMetodo = detectarMetodoPagoResumen({ ...res, moneda });
 
     return {
       ...res,
       moneda,
-      esHibrido: canalesActivos > 1 || (moneda === 'ZELLE' && res.ventasVesBruto > 0) || (moneda === 'BINANCE' && res.ventasVesBruto > 0)
+      ...infoMetodo
     };
   }
 
@@ -338,8 +466,15 @@ export function analizarPagoPedido(p, tasaRespaldo = 0) {
       pagoMovilUsd = totalRecaudadoUsd;
     }
 
+    const infoMetodoSimple = detectarMetodoPagoResumen({
+      zelleUsd,
+      binanceUsd,
+      pagoMovilBs,
+      moneda
+    });
+
     return {
-      esHibrido: (moneda === 'ZELLE' || moneda === 'BINANCE') && pagoMovilBs > 0,
+      ...infoMetodoSimple,
       moneda,
       tasa,
       montoPedidoUsd,
@@ -422,18 +557,19 @@ export function analizarPagoPedido(p, tasaRespaldo = 0) {
       ? round2(sobranteGuardado + excesoHistorico)
       : sobranteGuardado;
 
-  const canalesActivos = [
-    zelleUsd > 0,
-    binanceUsd > 0,
-    efeUsd > 0,
-    pagoMovilBs > 0,
-    ptoBs > 0,
-    tdcBs > 0,
-    efeBs > 0
-  ].filter(Boolean).length;
+  const infoMetodoHist = detectarMetodoPagoResumen({
+    zelleUsd,
+    binanceUsd,
+    efectivoUsd: efeUsd,
+    pagoMovilBs,
+    puntoVentaBs: ptoBs,
+    tarjetaCreditoBs: tdcBs,
+    efectivoBs: efeBs,
+    moneda
+  });
 
   return {
-    esHibrido: canalesActivos > 1,
+    ...infoMetodoHist,
     moneda,
     tasa,
     montoPedidoUsd,

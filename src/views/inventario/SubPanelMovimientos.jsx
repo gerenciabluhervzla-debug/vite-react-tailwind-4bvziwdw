@@ -20,7 +20,9 @@ import {
   TrendingDown,
   Clock,
   Camera,
-  X
+  X,
+  FileSpreadsheet,
+  Printer
 } from 'lucide-react';
 import {
   doc,
@@ -35,10 +37,14 @@ import {
 } from 'firebase/firestore';
 import ModalCrearMovimiento from './ModalCrearMovimiento';
 import ModalEditarMovimiento from './ModalEditarMovimiento';
-import { ROLES } from '../../config/constants';
+import { ROLES, BRAND_LOGO } from '../../config/constants';
 import { URL_GOOGLE_SCRIPT } from '../../config/firebase';
 import { compressImage } from '../../utils/image';
 import { normalizeSearchText } from '../../utils/cotizacion';
+import {
+  generarHtmlExcelMovimientos,
+  generarHtmlPdfMovimientos
+} from '../../utils/movimientosExport';
 import {
   MOVIMIENTOS_POR_PAGINA,
   getMetaMovimiento,
@@ -117,6 +123,49 @@ export default function SubPanelMovimientos({
     setMovimientosHistoricos((prev) =>
       prev.map((x) => (x.id === id ? { ...x, ...patch } : x))
     );
+  };
+
+  const exportarExcelMovimientos = () => {
+    if (movimientosFiltrados.length === 0) {
+      return dialogs.alert('No hay movimientos en el rango/filtro actual para exportar.', 'Sin Datos');
+    }
+    const html = generarHtmlExcelMovimientos({
+      movimientos: movimientosFiltrados,
+      resumen,
+      filtros: { fechaInicio, fechaFin, filtroTipo, filtroEstatus, busqueda }
+    });
+    const blob = new Blob(['\uFEFF' + html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Movimientos_Inventario_${fechaInicio || 'inicio'}_a_${fechaFin || 'hoy'}.xls`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    loggear('EXPORT_MOVIMIENTOS_EXCEL', `${perfil?.nombre || 'Usuario'} exportó ${movimientosFiltrados.length} movimientos a Excel.`);
+  };
+
+  const exportarPdfMovimientos = () => {
+    if (movimientosFiltrados.length === 0) {
+      return dialogs.alert('No hay movimientos en el rango/filtro actual para exportar.', 'Sin Datos');
+    }
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      return dialogs.alert('Permite las ventanas emergentes del navegador para generar el PDF.', 'Ventana Bloqueada');
+    }
+    const html = generarHtmlPdfMovimientos({
+      movimientos: movimientosFiltrados,
+      resumen,
+      filtros: { fechaInicio, fechaFin, filtroTipo, filtroEstatus, busqueda },
+      logoUrl: BRAND_LOGO
+    });
+    printWindow.document.write(html);
+    printWindow.document.close();
+    setTimeout(() => {
+      printWindow.print();
+    }, 600);
+    loggear('EXPORT_MOVIMIENTOS_PDF', `${perfil?.nombre || 'Usuario'} generó PDF de ${movimientosFiltrados.length} movimientos.`);
   };
 
   const cargarRangoFirebase = async () => {
@@ -824,16 +873,38 @@ export default function SubPanelMovimientos({
         </div>
       </div>
 
-      {/* ENCABEZADO DE RESULTADOS */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <h3 className="font-black text-slate-800 dark:text-slate-100 text-base md:text-lg">
-          Historial de Operaciones ({movimientosFiltrados.length})
-        </h3>
-        {movimientosFiltrados.length > 0 && (
-          <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
-            Mostrando {indiceInicio + 1}–{indiceFin} de {movimientosFiltrados.length} (20 por página)
-          </span>
-        )}
+      {/* ENCABEZADO DE RESULTADOS + EXPORTACIÓN */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div>
+          <h3 className="font-black text-slate-800 dark:text-slate-100 text-base md:text-lg">
+            Historial de Operaciones ({movimientosFiltrados.length})
+          </h3>
+          {movimientosFiltrados.length > 0 && (
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+              Mostrando {indiceInicio + 1}–{indiceFin} de {movimientosFiltrados.length} (20 por página)
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={exportarExcelMovimientos}
+            disabled={movimientosFiltrados.length === 0}
+            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white font-black text-xs flex items-center gap-1.5 shadow-sm transition-colors"
+            title="Descargar Excel estilizado con todos los movimientos filtrados"
+          >
+            <FileSpreadsheet size={15} /> Exportar Excel
+          </button>
+          <button
+            type="button"
+            onClick={exportarPdfMovimientos}
+            disabled={movimientosFiltrados.length === 0}
+            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-sky-700 dark:hover:bg-sky-600 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white font-black text-xs flex items-center gap-1.5 shadow-sm transition-colors"
+            title="Abrir vista estilizada lista para guardar o imprimir como PDF"
+          >
+            <Printer size={15} /> Exportar PDF
+          </button>
+        </div>
       </div>
 
       {/* LISTADO ORGANIZADO EN TARJETAS CLARAS */}

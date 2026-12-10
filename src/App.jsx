@@ -30,6 +30,7 @@ import PanelLogs from './views/PanelLogs';
 import PanelRecepcion from './views/PanelRecepcion';
 import PanelClientes from './views/PanelClientes';
 import PanelConsignaciones from './views/PanelConsignaciones';
+import { DEFAULT_ZONAS_DELIVERY } from './utils/zonasDelivery';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -43,6 +44,7 @@ export default function App() {
   const [movimientos, setMovimientos] = useState([]);
   const [usuarios, setUsuarios] = useState([]);
   const [configGral, setConfigGral] = useState({ tasaDia: 1 });
+  const [zonasDelivery, setZonasDelivery] = useState(DEFAULT_ZONAS_DELIVERY);
   const [logs, setLogs] = useState([]);
 
   const [activeTab, setActiveTab] = useState('ventas');
@@ -159,6 +161,14 @@ export default function App() {
 
     unsubs.push(onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'config', 'general'), (docSnap) => {
       if (docSnap.exists()) setConfigGral(docSnap.data());
+    }, onError));
+
+    unsubs.push(onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'config', 'zonas_delivery'), (docSnap) => {
+      if (docSnap.exists() && Array.isArray(docSnap.data()?.zonas) && docSnap.data().zonas.length > 0) {
+        setZonasDelivery(docSnap.data().zonas);
+      } else {
+        setZonasDelivery(DEFAULT_ZONAS_DELIVERY);
+      }
     }, onError));
 
     return () => unsubs.forEach(unsub => unsub());
@@ -631,7 +641,7 @@ export default function App() {
               <div className="print:hidden">
 
                 {/* PASAMOS CLIENTEPRECARGADO AL PANEL DE VENTAS (SI LO SOPORTA LUEGO) */}
-                {activeTab === 'ventas' && showVentas && <PanelVentas perfil={userProfile} pedidos={pedidos} catalogo={catalogo} stock={stockInventario} config={configGral} db={db} appId={appId} loggear={loggear} dialogs={dialogs} cambiarEstadoPedido={cambiarEstadoPedido} clientePreCargado={clienteParaPedido} setClientePreCargado={setClienteParaPedido} onPedidosHistoricosEncontrados={combinarPedidosHistoricos} />}
+                {activeTab === 'ventas' && showVentas && <PanelVentas perfil={userProfile} pedidos={pedidos} catalogo={catalogo} stock={stockInventario} config={configGral} zonasDelivery={zonasDelivery} db={db} appId={appId} loggear={loggear} dialogs={dialogs} cambiarEstadoPedido={cambiarEstadoPedido} clientePreCargado={clienteParaPedido} setClientePreCargado={setClienteParaPedido} onPedidosHistoricosEncontrados={combinarPedidosHistoricos} />}
 
                 {/* RENDERIZADO DEL NUEVO PANEL DE CONSIGNACIONES */}
                 {activeTab === 'consignaciones' && showConsignaciones && <PanelConsignaciones perfil={userProfile} catalogo={catalogo} stock={stockInventario} config={configGral} db={db} appId={appId} loggear={loggear} dialogs={dialogs} />}

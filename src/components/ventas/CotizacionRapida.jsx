@@ -51,6 +51,9 @@ import {
   buscarPedidosClienteEnFirebase,
   limpiarCampoContacto
 } from '../../utils/clientes';
+import { ROLES } from '../../config/constants';
+import { DEFAULT_ZONAS_DELIVERY } from '../../utils/zonasDelivery';
+import SelectorZonaDelivery from './SelectorZonaDelivery';
 
 function renderWhatsAppLine(line, lineIdx) {
   if (!line) return <div key={lineIdx} className="h-3" />;
@@ -75,6 +78,9 @@ export default function CotizacionRapida({
   catalogo = [],
   stock = {},
   config = {},
+  zonasDelivery = DEFAULT_ZONAS_DELIVERY,
+  perfil,
+  loggear,
   pedidos = [],
   db,
   appId,
@@ -86,6 +92,8 @@ export default function CotizacionRapida({
   onPedidosHistoricosEncontrados,
   borradoresRefreshKey = 0
 }) {
+  const esAdmin = perfil?.role === ROLES.ADMIN;
+
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Todos');
   const [itemsSeleccionados, setItemsSeleccionados] = useState([]);
@@ -93,6 +101,7 @@ export default function CotizacionRapida({
   const [tipoEnvio, setTipoEnvio] = useState('ninguno'); // 'ninguno' | 'delivery' | 'nacional'
   const [agenciaEnvio, setAgenciaEnvio] = useState('');
   const [costoEnvio, setCostoEnvio] = useState('');
+  const [zonaDelivery, setZonaDelivery] = useState(null);
   const [mensajeValidez, setMensajeValidez] = useState(DEFAULT_MENSAJE_VALIDEZ);
   const [mostrarOpciones, setMostrarOpciones] = useState(false);
   const [vistaPreviaModo, setVistaPreviaModo] = useState('whatsapp'); // 'whatsapp' | 'texto'
@@ -136,6 +145,7 @@ export default function CotizacionRapida({
       setTipoEnvio('ninguno');
       setAgenciaEnvio('');
       setCostoEnvio('');
+      setZonaDelivery(null);
       setMensajeValidez(DEFAULT_MENSAJE_VALIDEZ);
     }
   }, [borradoresRefreshKey, cotizacionActivaId]);
@@ -296,6 +306,7 @@ export default function CotizacionRapida({
     setTipoEnvio('ninguno');
     setAgenciaEnvio('');
     setCostoEnvio('');
+    setZonaDelivery(null);
     setMensajeValidez(DEFAULT_MENSAJE_VALIDEZ);
     setCopiado(false);
     setCotizacionActivaId(null);
@@ -395,6 +406,7 @@ export default function CotizacionRapida({
       tipoEnvio,
       agenciaEnvio,
       costoEnvio,
+      zonaDelivery: tipoEnvio === 'delivery' ? zonaDelivery : null,
       mensajeValidez
     });
 
@@ -428,6 +440,7 @@ export default function CotizacionRapida({
     setTipoEnvio(borrador.tipoEnvio || 'ninguno');
     setAgenciaEnvio(borrador.agenciaEnvio || '');
     setCostoEnvio(borrador.costoEnvio || '');
+    setZonaDelivery(borrador.zonaDelivery || null);
     setMensajeValidez(
       borrador.mensajeValidez !== undefined ? borrador.mensajeValidez : DEFAULT_MENSAJE_VALIDEZ
     );
@@ -590,6 +603,7 @@ export default function CotizacionRapida({
       tipoEnvio: resumen.tipoEnvio,
       agenciaEnvio: agenciaEnvio || clienteSeleccionado?.courier || '',
       costoEnvio: resumen.costoEnvio > 0 ? String(resumen.costoEnvio) : '',
+      zonaDelivery: resumen.tipoEnvio === 'delivery' ? zonaDelivery : null,
       cliente: clienteSeleccionado,
       cotizacionId: cotizacionActivaId
     });
@@ -1284,7 +1298,10 @@ export default function CotizacionRapida({
               <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={() => setTipoEnvio('ninguno')}
+                  onClick={() => {
+                    setTipoEnvio('ninguno');
+                    setZonaDelivery(null);
+                  }}
                   className={`py-2 px-2.5 rounded-xl text-[11px] font-black uppercase tracking-wide border transition-all ${
                     tipoEnvio === 'ninguno'
                       ? 'bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-800 dark:border-slate-100 shadow-sm'
@@ -1306,7 +1323,10 @@ export default function CotizacionRapida({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTipoEnvio('nacional')}
+                  onClick={() => {
+                    setTipoEnvio('nacional');
+                    setZonaDelivery(null);
+                  }}
                   className={`py-2 px-2.5 rounded-xl text-[11px] font-black uppercase tracking-wide border transition-all flex items-center justify-center gap-1.5 ${
                     tipoEnvio === 'nacional'
                       ? 'bg-sky-600 text-white border-sky-600 shadow-sm'
@@ -1319,21 +1339,27 @@ export default function CotizacionRapida({
 
               {tipoEnvio === 'delivery' && (
                 <div className="bg-fuchsia-50/70 dark:bg-fuchsia-950/25 p-3 rounded-2xl border border-fuchsia-200 dark:border-fuchsia-800/60 animate-in fade-in">
-                  <label className="text-[10px] font-black uppercase text-fuchsia-700 dark:text-fuchsia-300 block mb-1 ml-1">
-                    Monto del Delivery ($)
-                  </label>
-                  <div className="relative flex items-center">
-                    <span className="absolute left-3 text-xs font-black text-fuchsia-500">$</span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      placeholder="Ej: 3"
-                      value={costoEnvio}
-                      onChange={(e) => setCostoEnvio(e.target.value)}
-                      className="w-full pl-7 pr-3 py-2 rounded-xl border border-fuchsia-200 dark:border-fuchsia-800 bg-white dark:bg-slate-800 text-sm font-black outline-none focus:border-fuchsia-500 dark:text-white"
-                    />
-                  </div>
+                  <SelectorZonaDelivery
+                    zonas={zonasDelivery}
+                    zonaSeleccionada={zonaDelivery}
+                    costoEnvio={costoEnvio}
+                    onSeleccionarZona={(z) => {
+                      setZonaDelivery(z);
+                      setCostoEnvio(String(z.precio));
+                    }}
+                    onLimpiarZona={() => setZonaDelivery(null)}
+                    onCambiarCostoManual={(val) => {
+                      setZonaDelivery(null);
+                      setCostoEnvio(val);
+                    }}
+                    esAdmin={esAdmin}
+                    perfil={perfil}
+                    db={db}
+                    appId={appId}
+                    loggear={loggear}
+                    dialogs={dialogs}
+                    compacto
+                  />
                 </div>
               )}
 
