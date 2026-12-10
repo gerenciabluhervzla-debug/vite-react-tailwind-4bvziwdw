@@ -1,7 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { AlertTriangle, MessageSquare, TrendingDown, TrendingUp, ArrowRightLeft, Package, Store, Search, Filter } from 'lucide-react';
+import { AlertTriangle, MessageSquare, TrendingDown, TrendingUp, ArrowRightLeft, Package, Store, Search, Filter, FileSpreadsheet, Printer } from 'lucide-react';
 import { setDoc, doc } from 'firebase/firestore';
+import { BRAND_LOGO } from '../../config/constants';
 import { obtenerEventosStockMovimiento } from '../../utils/movimientos';
+import {
+  generarHtmlExcelKardex,
+  generarHtmlPdfKardex,
+  descargarArchivoExcel,
+  abrirVentanaPdf
+} from '../../utils/movimientosExport';
 
 export default function SubPanelStock({ lista, notas, stock, movimientos, pedidos = [], db, appId, puedeEditar, loggear, dialogs }) {
   const [localStock, setLocalStock] = useState({});
@@ -143,6 +150,83 @@ export default function SubPanelStock({ lista, notas, stock, movimientos, pedido
     loggear('AJUSTE_INVENTARIO_MANUAL', `Se ajustó stock de [${key}] en Almacén ${almacen.toUpperCase()} a: ${next[almacen]}`);
   };
 
+  const construirFilasExportStock = () => {
+    return listaFiltrada.map(item => {
+      const m = metricasDia[item.key] || {
+        envios: { ingresos: 0, trasladosIn: 0, trasladosOut: 0, ventas: 0, salidas: 0 },
+        recepcion: { trasladosIn: 0, trasladosOut: 0, ventas: 0, salidas: 0 }
+      };
+      if (activeTab === 'envios') {
+        const totalEntradas = (m.envios.ingresos || 0) + (m.envios.trasladosIn || 0);
+        const inicio = item.envios - totalEntradas + m.envios.trasladosOut + m.envios.ventas + m.envios.salidas;
+        return {
+          nom: item.nom,
+          pres: item.pres,
+          inicio,
+          entradas: totalEntradas,
+          trasladosInDetalle: m.envios.trasladosIn > 0 ? `${m.envios.trasladosIn} de Recep.` : '',
+          trasladosOut: m.envios.trasladosOut,
+          ventas: m.envios.ventas,
+          salidas: m.envios.salidas,
+          cierre: item.envios
+        };
+      }
+      const inicio = item.recepcion - m.recepcion.trasladosIn + m.recepcion.trasladosOut + m.recepcion.ventas + m.recepcion.salidas;
+      return {
+        nom: item.nom,
+        pres: item.pres,
+        inicio,
+        entradas: m.recepcion.trasladosIn,
+        trasladosInDetalle: '',
+        trasladosOut: m.recepcion.trasladosOut,
+        ventas: m.recepcion.ventas,
+        salidas: m.recepcion.salidas,
+        cierre: item.recepcion
+      };
+    });
+  };
+
+  const exportarStockExcel = () => {
+    const filas = construirFilasExportStock();
+    if (filas.length === 0) return dialogs?.alert?.('No hay productos para exportar.', 'Sin Datos');
+    try {
+      const html = generarHtmlExcelKardex({
+        filas,
+        almacen: activeTab,
+        fecha: getHoyDDMMYYYY(),
+        soloActividad: false
+      });
+      descargarArchivoExcel(html, `Stock_${activeTab}_${getHoyISO()}.xls`);
+      if (typeof loggear === 'function') {
+        loggear('EXPORT_STOCK_EXCEL', `Se exportó el control de stock (${activeTab.toUpperCase()}) del ${getHoyDDMMYYYY()} a Excel.`);
+      }
+    } catch (err) {
+      console.error('Error exportando stock a Excel:', err);
+      dialogs?.alert?.('Ocurrió un error al generar el archivo Excel.', 'Error');
+    }
+  };
+
+  const exportarStockPdf = () => {
+    const filas = construirFilasExportStock();
+    if (filas.length === 0) return dialogs?.alert?.('No hay productos para exportar.', 'Sin Datos');
+    try {
+      const html = generarHtmlPdfKardex({
+        filas,
+        almacen: activeTab,
+        fecha: getHoyDDMMYYYY(),
+        soloActividad: false,
+        logoUrl: BRAND_LOGO
+      });
+      const ok = abrirVentanaPdf(html, dialogs);
+      if (ok && typeof loggear === 'function') {
+        loggear('EXPORT_STOCK_PDF', `Se generó el PDF de control de stock (${activeTab.toUpperCase()}) del ${getHoyDDMMYYYY()}.`);
+      }
+    } catch (err) {
+      console.error('Error generando PDF de stock:', err);
+      dialogs?.alert?.('Ocurrió un error al generar el reporte PDF.', 'Error');
+    }
+  };
+
   return (
     <div className="animate-in fade-in flex flex-col gap-4">
       
@@ -171,9 +255,29 @@ export default function SubPanelStock({ lista, notas, stock, movimientos, pedido
       </div>
 
       <div className="overflow-x-auto rounded-2xl border border-slate-100 dark:border-slate-700 shadow-sm bg-white dark:bg-slate-800">
-        <div className={`p-4 border-b font-bold text-sm flex items-center justify-between ${activeTab === 'envios' ? 'bg-sky-50 dark:bg-sky-900/20 border-sky-100 dark:border-sky-800 text-sky-800 dark:text-sky-300' : 'bg-purple-50 dark:bg-purple-900/20 border-purple-100 dark:border-purple-800 text-purple-800 dark:text-purple-300'}`}>
-            <span>Movimientos de Hoy: {getHoyDDMMYYYY()}</span>
-            <span className="text-xs font-semibold bg-white dark:bg-slate-800/80 px-3 py-1 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 hidden sm:inline-block">Edición manual habilitada en Stock Final</span>
+        <div className={`p-4 border-b font-bold text-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${activeTab === 'envios' ? 'bg-sky-50 dark:bg-sky-900/20 border-sky-100 dark:border-sky-800 text-sky-800 dark:text-sky-300' : 'bg-purple-50 dark:bg-purple-900/20 border-purple-100 dark:border-purple-800 text-purple-800 dark:text-purple-300'}`}>
+            <div className="flex items-center gap-3 flex-wrap">
+              <span>Movimientos de Hoy: {getHoyDDMMYYYY()}</span>
+              <span className="text-xs font-semibold bg-white dark:bg-slate-800/80 px-3 py-1 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 hidden md:inline-block">Edición manual habilitada en Stock Final</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={exportarStockExcel}
+                disabled={listaFiltrada.length === 0}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-black text-xs inline-flex items-center gap-1.5 shadow-sm transition-colors"
+              >
+                <FileSpreadsheet size={14} /> Excel
+              </button>
+              <button
+                type="button"
+                onClick={exportarStockPdf}
+                disabled={listaFiltrada.length === 0}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-sky-700 dark:hover:bg-sky-600 disabled:bg-slate-300 text-white font-black text-xs inline-flex items-center gap-1.5 shadow-sm transition-colors"
+              >
+                <Printer size={14} /> PDF
+              </button>
+            </div>
         </div>
         
         <table className="w-full text-left text-sm border-collapse min-w-[1000px]">

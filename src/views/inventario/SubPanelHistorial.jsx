@@ -1,7 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Calendar, FileDown, Search, Loader2, CheckCircle, SlidersHorizontal, Package, Store, TrendingUp, ArrowRightLeft, TrendingDown } from 'lucide-react';
+import { Calendar, FileDown, Search, Loader2, CheckCircle, SlidersHorizontal, Package, Store, TrendingUp, ArrowRightLeft, TrendingDown, FileSpreadsheet } from 'lucide-react';
 import { setDoc, doc, getDoc } from 'firebase/firestore';
+import { BRAND_LOGO } from '../../config/constants';
 import { obtenerEventosStockMovimiento } from '../../utils/movimientos';
+import {
+  generarHtmlExcelKardex,
+  generarHtmlPdfKardex,
+  descargarArchivoExcel,
+  abrirVentanaPdf
+} from '../../utils/movimientosExport';
 
 export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db, appId, loggear, dialogs, puedeEditar }) {
   const getHoyISO = () => {
@@ -197,9 +204,91 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
      });
   }, [dataMostrarAdaptada, soloCambios, activeTab]);
 
+  const construirFilasExportHistorial = (filtrarCambios) => {
+     const base = filtrarCambios
+       ? dataMostrarAdaptada.filter(f => {
+           if (activeTab === 'envios') {
+             return f.envios && (f.envios.ingresos > 0 || (f.envios.trasladosIn || 0) > 0 || f.envios.trasladosOut > 0 || f.envios.ventas > 0 || f.envios.salidas > 0);
+           }
+           return f.recepcion && (f.recepcion.trasladosIn > 0 || (f.recepcion.trasladosOut || 0) > 0 || f.recepcion.ventas > 0 || f.recepcion.salidas > 0);
+         })
+       : dataMostrarAdaptada;
+
+     return base.map(f => {
+       const m = activeTab === 'envios' ? f.envios : f.recepcion;
+       if (!m) return null;
+       if (activeTab === 'envios') {
+         const entradas = (m.ingresos || 0) + (m.trasladosIn || 0);
+         return {
+           nom: f.nom,
+           pres: f.pres,
+           inicio: m.inicio || 0,
+           entradas,
+           trasladosInDetalle: (m.trasladosIn || 0) > 0 ? `${m.trasladosIn} de Recep.` : '',
+           trasladosOut: m.trasladosOut || 0,
+           ventas: m.ventas || 0,
+           salidas: m.salidas || 0,
+           cierre: m.cierre || 0
+         };
+       }
+       return {
+         nom: f.nom,
+         pres: f.pres,
+         inicio: m.inicio || 0,
+         entradas: m.trasladosIn || 0,
+         trasladosInDetalle: '',
+         trasladosOut: m.trasladosOut || 0,
+         ventas: m.ventas || 0,
+         salidas: m.salidas || 0,
+         cierre: m.cierre || 0
+       };
+     }).filter(Boolean);
+  };
+
   const generarPDF = (filtrarCambios) => {
      setSoloCambios(filtrarCambios);
-     setTimeout(() => { window.print(); }, 300);
+     const filas = construirFilasExportHistorial(filtrarCambios);
+     if (filas.length === 0) {
+       return dialogs?.alert?.('No hay registros para exportar en el filtro seleccionado.', 'Sin Datos');
+     }
+     try {
+       const html = generarHtmlPdfKardex({
+         filas,
+         almacen: activeTab,
+         fecha: fechaConsulta.split('-').reverse().join('/'),
+         soloActividad: filtrarCambios,
+         logoUrl: BRAND_LOGO
+       });
+       const ok = abrirVentanaPdf(html, dialogs);
+       if (ok && typeof loggear === 'function') {
+         loggear('EXPORT_HISTORIAL_INV_PDF', `Se generó PDF de cierre (${activeTab.toUpperCase()}) del ${fechaConsulta}`);
+       }
+     } catch (err) {
+       console.error('Error generando PDF de historial:', err);
+       dialogs?.alert?.('Ocurrió un error al generar el PDF.', 'Error');
+     }
+  };
+
+  const generarExcelHistorial = (filtrarCambios = false) => {
+     const filas = construirFilasExportHistorial(filtrarCambios);
+     if (filas.length === 0) {
+       return dialogs?.alert?.('No hay registros para exportar en el filtro seleccionado.', 'Sin Datos');
+     }
+     try {
+       const html = generarHtmlExcelKardex({
+         filas,
+         almacen: activeTab,
+         fecha: fechaConsulta.split('-').reverse().join('/'),
+         soloActividad: filtrarCambios
+       });
+       descargarArchivoExcel(html, `Cierre_Inventario_${activeTab}_${fechaConsulta}.xls`);
+       if (typeof loggear === 'function') {
+         loggear('EXPORT_HISTORIAL_INV_EXCEL', `Se exportó Excel de cierre (${activeTab.toUpperCase()}) del ${fechaConsulta}`);
+       }
+     } catch (err) {
+       console.error('Error exportando historial a Excel:', err);
+       dialogs?.alert?.('Ocurrió un error al generar el archivo Excel.', 'Error');
+     }
   };
 
   return (
@@ -213,16 +302,17 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
             {cargando && <Loader2 className="animate-spin text-amber-500" size={24}/>}
          </div>
 
-         <div className="flex flex-wrap gap-3 w-full md:w-auto">
-            {fechaConsulta !== hoyISO && dataMostrarAdaptada.length > 0 && (
+         <div className="flex flex-wrap gap-2.5 w-full md:w-auto items-center">
+            {dataMostrarAdaptada.length > 0 && (
                <>
-                  <button onClick={() => generarPDF(false)} className="flex-1 md:flex-none bg-slate-800 text-white hover:bg-slate-700 px-4 py-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors"><FileDown size={16}/> PDF Completo</button>
-                  <button onClick={() => generarPDF(true)} className="flex-1 md:flex-none bg-sky-100 text-sky-700 border border-sky-200 hover:bg-sky-200 dark:bg-sky-900/30 dark:border-sky-800 dark:text-sky-300 px-4 py-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors"><SlidersHorizontal size={16}/> PDF (Solo Actividad)</button>
+                  <button type="button" onClick={() => generarExcelHistorial(false)} className="flex-1 md:flex-none bg-emerald-600 text-white hover:bg-emerald-700 px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-colors"><FileSpreadsheet size={15}/> Excel</button>
+                  <button type="button" onClick={() => generarPDF(false)} className="flex-1 md:flex-none bg-slate-800 text-white hover:bg-slate-700 px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-colors"><FileDown size={15}/> PDF Completo</button>
+                  <button type="button" onClick={() => generarPDF(true)} className="flex-1 md:flex-none bg-sky-100 text-sky-700 border border-sky-200 hover:bg-sky-200 dark:bg-sky-900/30 dark:border-sky-800 dark:text-sky-300 px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-colors"><SlidersHorizontal size={15}/> PDF (Solo Actividad)</button>
                </>
             )}
             {fechaConsulta === hoyISO && (
-               <div className="w-full md:w-auto bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 px-6 py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 shadow-sm border border-emerald-200 dark:border-emerald-800">
-                  <CheckCircle size={18}/> Cierre actual auto-guardándose...
+               <div className="w-full md:w-auto bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm border border-emerald-200 dark:border-emerald-800">
+                  <CheckCircle size={15}/> Auto-guardando hoy
                </div>
             )}
          </div>

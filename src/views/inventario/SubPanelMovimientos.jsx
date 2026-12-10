@@ -43,7 +43,9 @@ import { compressImage } from '../../utils/image';
 import { normalizeSearchText } from '../../utils/cotizacion';
 import {
   generarHtmlExcelMovimientos,
-  generarHtmlPdfMovimientos
+  generarHtmlPdfMovimientos,
+  descargarArchivoExcel,
+  abrirVentanaPdf
 } from '../../utils/movimientosExport';
 import {
   MOVIMIENTOS_POR_PAGINA,
@@ -123,49 +125,6 @@ export default function SubPanelMovimientos({
     setMovimientosHistoricos((prev) =>
       prev.map((x) => (x.id === id ? { ...x, ...patch } : x))
     );
-  };
-
-  const exportarExcelMovimientos = () => {
-    if (movimientosFiltrados.length === 0) {
-      return dialogs.alert('No hay movimientos en el rango/filtro actual para exportar.', 'Sin Datos');
-    }
-    const html = generarHtmlExcelMovimientos({
-      movimientos: movimientosFiltrados,
-      resumen,
-      filtros: { fechaInicio, fechaFin, filtroTipo, filtroEstatus, busqueda }
-    });
-    const blob = new Blob(['\uFEFF' + html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Movimientos_Inventario_${fechaInicio || 'inicio'}_a_${fechaFin || 'hoy'}.xls`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    loggear('EXPORT_MOVIMIENTOS_EXCEL', `${perfil?.nombre || 'Usuario'} exportó ${movimientosFiltrados.length} movimientos a Excel.`);
-  };
-
-  const exportarPdfMovimientos = () => {
-    if (movimientosFiltrados.length === 0) {
-      return dialogs.alert('No hay movimientos en el rango/filtro actual para exportar.', 'Sin Datos');
-    }
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      return dialogs.alert('Permite las ventanas emergentes del navegador para generar el PDF.', 'Ventana Bloqueada');
-    }
-    const html = generarHtmlPdfMovimientos({
-      movimientos: movimientosFiltrados,
-      resumen,
-      filtros: { fechaInicio, fechaFin, filtroTipo, filtroEstatus, busqueda },
-      logoUrl: BRAND_LOGO
-    });
-    printWindow.document.write(html);
-    printWindow.document.close();
-    setTimeout(() => {
-      printWindow.print();
-    }, 600);
-    loggear('EXPORT_MOVIMIENTOS_PDF', `${perfil?.nombre || 'Usuario'} generó PDF de ${movimientosFiltrados.length} movimientos.`);
   };
 
   const cargarRangoFirebase = async () => {
@@ -281,6 +240,50 @@ export default function SubPanelMovimientos({
       pendientesCount
     };
   }, [movimientosFiltrados]);
+
+  const exportarExcelMovimientos = () => {
+    if (movimientosFiltrados.length === 0) {
+      return dialogs?.alert?.('No hay movimientos en el rango/filtro actual para exportar.', 'Sin Datos');
+    }
+    try {
+      const html = generarHtmlExcelMovimientos({
+        movimientos: movimientosFiltrados,
+        resumen: resumenKPIs,
+        filtros: { fechaInicio, fechaFin, filtroTipo, filtroEstatus, busqueda }
+      });
+      descargarArchivoExcel(
+        html,
+        `Movimientos_Inventario_${fechaInicio || 'inicio'}_a_${fechaFin || 'hoy'}.xls`
+      );
+      if (typeof loggear === 'function') {
+        loggear('EXPORT_MOVIMIENTOS_EXCEL', `${perfil?.nombre || 'Usuario'} exportó ${movimientosFiltrados.length} movimientos a Excel.`);
+      }
+    } catch (err) {
+      console.error('Error exportando movimientos a Excel:', err);
+      dialogs?.alert?.('Ocurrió un error al generar el archivo Excel.', 'Error');
+    }
+  };
+
+  const exportarPdfMovimientos = () => {
+    if (movimientosFiltrados.length === 0) {
+      return dialogs?.alert?.('No hay movimientos en el rango/filtro actual para exportar.', 'Sin Datos');
+    }
+    try {
+      const html = generarHtmlPdfMovimientos({
+        movimientos: movimientosFiltrados,
+        resumen: resumenKPIs,
+        filtros: { fechaInicio, fechaFin, filtroTipo, filtroEstatus, busqueda },
+        logoUrl: BRAND_LOGO
+      });
+      const abierto = abrirVentanaPdf(html, dialogs);
+      if (abierto && typeof loggear === 'function') {
+        loggear('EXPORT_MOVIMIENTOS_PDF', `${perfil?.nombre || 'Usuario'} generó PDF de ${movimientosFiltrados.length} movimientos.`);
+      }
+    } catch (err) {
+      console.error('Error generando PDF de movimientos:', err);
+      dialogs?.alert?.('Ocurrió un error al generar el reporte PDF.', 'Error');
+    }
+  };
 
   useEffect(() => {
     setPaginaActual(1);
