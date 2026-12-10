@@ -19,7 +19,15 @@ import {
   FileText,
   Eye,
   Bike,
-  Truck
+  Truck,
+  Save,
+  Bookmark,
+  FilePlus2,
+  UserCheck,
+  UserSearch,
+  Database,
+  Loader2,
+  MapPin
 } from 'lucide-react';
 import {
   DEFAULT_MENSAJE_VALIDEZ,
@@ -31,6 +39,18 @@ import {
   calcularCotizacion,
   generarTextoCotizacion
 } from '../../utils/cotizacion';
+import {
+  MAX_COTIZACIONES_GUARDADAS,
+  cargarBorradoresCotizacion,
+  guardarBorradorCotizacion,
+  eliminarBorradorCotizacion
+} from '../../utils/cotizacionStorage';
+import {
+  agruparClientesDesdePedidos,
+  filtrarClientesLocal,
+  buscarPedidosClienteEnFirebase,
+  limpiarCampoContacto
+} from '../../utils/clientes';
 
 function renderWhatsAppLine(line, lineIdx) {
   if (!line) return <div key={lineIdx} className="h-3" />;
@@ -55,11 +75,16 @@ export default function CotizacionRapida({
   catalogo = [],
   stock = {},
   config = {},
+  pedidos = [],
+  db,
+  appId,
   tasaActualizadaHoy = true,
   isGlobalDiscountActive = false,
   globalDiscountPercent = 0,
   dialogs,
-  onPasarAVenta
+  onPasarAVenta,
+  onPedidosHistoricosEncontrados,
+  borradoresRefreshKey = 0
 }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Todos');
@@ -73,13 +98,62 @@ export default function CotizacionRapida({
   const [vistaPreviaModo, setVistaPreviaModo] = useState('whatsapp'); // 'whatsapp' | 'texto'
   const [copiado, setCopiado] = useState(false);
 
+  // Borradores guardados en localStorage (máx 10)
+  const [borradores, setBorradores] = useState(() => cargarBorradoresCotizacion());
+  const [cotizacionActivaId, setCotizacionActivaId] = useState(null);
+  const [etiquetaBorrador, setEtiquetaBorrador] = useState('');
+  const [guardadoOk, setGuardadoOk] = useState(false);
+
+  // Cliente vinculado para precarga rápida al pasar a Venta
+  const [clienteSeleccionado, setClienteSeleccionado] = useState(null);
+  const [busquedaCliente, setBusquedaCliente] = useState('');
+  const [mostrarDropdownCliente, setMostrarDropdownCliente] = useState(false);
+  const [buscandoClienteFb, setBuscandoClienteFb] = useState(false);
+  const [avisoClienteFb, setAvisoClienteFb] = useState('');
+  const [pedidosExtraLocal, setPedidosExtraLocal] = useState([]);
+
   const copyTimeoutRef = useRef(null);
+  const saveTimeoutRef = useRef(null);
 
   useEffect(() => {
     return () => {
       if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
+      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     };
   }, []);
+
+  // Sincronizar si PanelVentas eliminó un borrador al cerrar el pedido
+  useEffect(() => {
+    if (borradoresRefreshKey <= 0) return;
+    const actualizados = cargarBorradoresCotizacion();
+    setBorradores(actualizados);
+    if (cotizacionActivaId && !actualizados.some((b) => b.id === cotizacionActivaId)) {
+      setCotizacionActivaId(null);
+      setEtiquetaBorrador('');
+      setClienteSeleccionado(null);
+      setItemsSeleccionados([]);
+      setDescuentoExtra('');
+      setTipoEnvio('ninguno');
+      setAgenciaEnvio('');
+      setCostoEnvio('');
+      setMensajeValidez(DEFAULT_MENSAJE_VALIDEZ);
+    }
+  }, [borradoresRefreshKey, cotizacionActivaId]);
+
+  const clientesCRM = useMemo(() => {
+    if (pedidosExtraLocal.length === 0) return agruparClientesDesdePedidos(pedidos);
+    const map = new Map();
+    pedidos.forEach((p) => map.set(p.id, p));
+    pedidosExtraLocal.forEach((p) => {
+      if (!map.has(p.id)) map.set(p.id, p);
+    });
+    return agruparClientesDesdePedidos(Array.from(map.values()));
+  }, [pedidos, pedidosExtraLocal]);
+
+  const sugerenciasClientes = useMemo(() => {
+    if (!busquedaCliente.trim()) return [];
+    return filtrarClientesLocal(clientesCRM, busquedaCliente).slice(0, 6);
+  }, [clientesCRM, busquedaCliente]);
 
   const tasaSistema =
     parseFloat(String(config?.tasaDia ?? '').replace(',', '.')) || 0;
@@ -224,6 +298,170 @@ export default function CotizacionRapida({
     setCostoEnvio('');
     setMensajeValidez(DEFAULT_MENSAJE_VALIDEZ);
     setCopiado(false);
+    setCotizacionActivaId(null);
+    setEtiquetaBorrador('');
+    setClienteSeleccionado(null);
+    setBusquedaCliente('');
+    setAvisoClienteFb('');
+  };
+
+  const seleccionarClienteCRM = (c) => {
+    const dirLimpia = limpiarCampoContacto(c.direccion, ['No especificada']);
+    const ciLimpia = limpiarCampoContacto(c.cedula, ['S/N']);
+    const tlfLimpio = limpiarCampoContacto(c.telefono, ['S/N']);
+
+    setClienteSeleccionado({
+      nombre: c.nombre || '',
+      cedula: ciLimpia,
+      telefono: tlfLimpio,
+      direccion: dirLimpia,
+      courier: c.courier || '',
+      tipoDespacho: c.tipoDespacho || 'Nacional'
+    });
+    if (!etiquetaBorrador.trim() && c.nombre) {
+      setEtiquetaBorrador(c.nombre);
+    }
+    if (tipoEnvio === 'nacional' && !agenciaEnvio && c.courier && AGENCIAS_ENVIO.includes(c.courier)) {
+      setAgenciaEnvio(c.courier);
+    }
+    setBusquedaCliente('');
+    setMostrarDropdownCliente(false);
+    setAvisoClienteFb('');
+  };
+
+  const buscarClienteEnFirebaseCot = async (modoAmplio = false) => {
+    const term = busquedaCliente.trim();
+    if (term.length < 2 || !db || !appId || buscandoClienteFb) return;
+    setBuscandoClienteFb(true);
+    setAvisoClienteFb('');
+    try {
+      const haceNoventa = Date.now() - 90 * 24 * 60 * 60 * 1000;
+      const res = await buscarPedidosClienteEnFirebase({
+        db,
+        appId,
+        termino: term,
+        modoAmplio,
+        fechaCorteMs: haceNoventa
+      });
+
+      if (res.pedidos.length > 0) {
+        if (onPedidosHistoricosEncontrados) {
+          onPedidosHistoricosEncontrados(res.pedidos);
+        } else {
+          setPedidosExtraLocal((prev) => {
+            const ids = new Set(prev.map((x) => x.id));
+            return [...prev, ...res.pedidos.filter((x) => !ids.has(x.id))];
+          });
+        }
+        setMostrarDropdownCliente(true);
+        setAvisoClienteFb(`✓ Se encontraron ${res.pedidos.length} pedido(s) en el historial de Firebase.`);
+      } else {
+        setAvisoClienteFb(
+          modoAmplio
+            ? `No se encontraron registros previos para "${term}" en Firebase.`
+            : `Sin coincidencia exacta por prefijo para "${term}". Puedes probar búsqueda amplia.`
+        );
+      }
+    } catch (e) {
+      console.error('Error buscando cliente en Firebase desde cotización:', e);
+      setAvisoClienteFb('Error consultando Firebase. Verifica tu conexión.');
+    } finally {
+      setBuscandoClienteFb(false);
+    }
+  };
+
+  const handleGuardarBorrador = () => {
+    if (itemsSeleccionados.length === 0 && !clienteSeleccionado) {
+      if (dialogs) {
+        dialogs.alert(
+          'Agrega al menos un producto o selecciona un cliente antes de guardar la cotización.',
+          'Cotización Vacía'
+        );
+      }
+      return;
+    }
+
+    const nombreBorrador =
+      etiquetaBorrador.trim() ||
+      clienteSeleccionado?.nombre ||
+      `Cotización #${borradores.length + 1}`;
+
+    const res = guardarBorradorCotizacion({
+      id: cotizacionActivaId,
+      etiqueta: nombreBorrador,
+      cliente: clienteSeleccionado,
+      items: itemsSeleccionados,
+      descuentoExtra,
+      tipoEnvio,
+      agenciaEnvio,
+      costoEnvio,
+      mensajeValidez
+    });
+
+    if (!res.ok) {
+      if (res.error === 'limit_reached' && dialogs) {
+        dialogs.alert(
+          `Ya tienes el máximo de ${MAX_COTIZACIONES_GUARDADAS} cotizaciones guardadas para mantener ligero el navegador.\n\nElimina alguna cotización antigua o actualiza una existente.`,
+          'Límite de Borradores (10/10)'
+        );
+      } else if (dialogs) {
+        dialogs.alert('No se pudo guardar la cotización en el navegador.', 'Error de Almacenamiento');
+      }
+      return;
+    }
+
+    setBorradores(res.lista);
+    setCotizacionActivaId(res.guardado.id);
+    setEtiquetaBorrador(res.guardado.etiqueta);
+    setGuardadoOk(true);
+    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+    saveTimeoutRef.current = setTimeout(() => setGuardadoOk(false), 2200);
+  };
+
+  const cargarBorradorParaEditar = (borrador) => {
+    if (!borrador) return;
+    setCotizacionActivaId(borrador.id);
+    setEtiquetaBorrador(borrador.etiqueta || '');
+    setClienteSeleccionado(borrador.cliente || null);
+    setItemsSeleccionados(borrador.items || []);
+    setDescuentoExtra(borrador.descuentoExtra || '');
+    setTipoEnvio(borrador.tipoEnvio || 'ninguno');
+    setAgenciaEnvio(borrador.agenciaEnvio || '');
+    setCostoEnvio(borrador.costoEnvio || '');
+    setMensajeValidez(
+      borrador.mensajeValidez !== undefined ? borrador.mensajeValidez : DEFAULT_MENSAJE_VALIDEZ
+    );
+    setBusquedaCliente('');
+    setAvisoClienteFb('');
+    setCopiado(false);
+  };
+
+  const handleEliminarBorrador = (id, e) => {
+    if (e) e.stopPropagation();
+    const res = eliminarBorradorCotizacion(id);
+    setBorradores(res.lista);
+    if (cotizacionActivaId === id) {
+      setCotizacionActivaId(null);
+      setEtiquetaBorrador('');
+    }
+  };
+
+  const calcularTotalBorradorUsd = (b) => {
+    const itemsCalc = (b.items || []).map((item) => {
+      const infoPrecio = preciosCatalogoMap[item.key] || { precioVigente: 0 };
+      const precioUnitario =
+        item.precioCustom !== null && item.precioCustom !== ''
+          ? parseFloat(String(item.precioCustom).replace(',', '.')) || 0
+          : infoPrecio.precioVigente;
+      return { ...item, precioUnitario };
+    });
+    return calcularCotizacion({
+      items: itemsCalc,
+      tasa: tasaSistema,
+      descuentoPorcentaje: parseFloat(String(b.descuentoExtra || '').replace(',', '.')) || 0,
+      tipoEnvio: b.tipoEnvio || 'ninguno',
+      costoEnvio: parseFloat(String(b.costoEnvio || '').replace(',', '.')) || 0
+    }).totalUsd;
   };
 
   const itemsParaCalculo = useMemo(() => {
@@ -313,7 +551,11 @@ export default function CotizacionRapida({
 
   const abrirWhatsApp = () => {
     if (!textoCotizacion) return;
-    const url = `https://wa.me/?text=${encodeURIComponent(textoCotizacion)}`;
+    let cleanPhone = String(clienteSeleccionado?.telefono || '').replace(/\D/g, '');
+    if (cleanPhone.startsWith('0')) cleanPhone = cleanPhone.substring(1);
+    if (cleanPhone && !cleanPhone.startsWith('58')) cleanPhone = `58${cleanPhone}`;
+    const baseUrl = cleanPhone ? `https://wa.me/${cleanPhone}` : 'https://wa.me/';
+    const url = `${baseUrl}?text=${encodeURIComponent(textoCotizacion)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
@@ -346,8 +588,10 @@ export default function CotizacionRapida({
       productos: lineasTexto.join('\n'),
       descuentoPorcentaje: resumen.descuentoPorcentaje > 0 ? String(resumen.descuentoPorcentaje) : '0',
       tipoEnvio: resumen.tipoEnvio,
-      agenciaEnvio,
-      costoEnvio: resumen.costoEnvio > 0 ? String(resumen.costoEnvio) : ''
+      agenciaEnvio: agenciaEnvio || clienteSeleccionado?.courier || '',
+      costoEnvio: resumen.costoEnvio > 0 ? String(resumen.costoEnvio) : '',
+      cliente: clienteSeleccionado,
+      cotizacionId: cotizacionActivaId
     });
   };
 
@@ -421,6 +665,131 @@ export default function CotizacionRapida({
             </span>
           )}
         </div>
+      </div>
+
+      {/* Barra de Cotizaciones Guardadas (hasta 10 borradores compactos en localStorage) */}
+      <div className="bg-white dark:bg-slate-800 p-4 md:p-5 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Bookmark size={16} className="text-sky-600 dark:text-sky-400 shrink-0" />
+            <span className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-100">
+              Borradores Guardados
+            </span>
+            <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+              borradores.length >= MAX_COTIZACIONES_GUARDADAS
+                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                : 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300'
+            }`}>
+              {borradores.length} / {MAX_COTIZACIONES_GUARDADAS}
+            </span>
+            {cotizacionActivaId && (
+              <span className="text-[10px] font-black uppercase bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-full">
+                Editando borrador
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto">
+            <input
+              type="text"
+              maxLength={60}
+              value={etiquetaBorrador}
+              onChange={(e) => setEtiquetaBorrador(e.target.value)}
+              placeholder="Nombre / nota del borrador (ej: María)"
+              className="flex-1 sm:w-56 px-3 py-2 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:border-sky-500 transition-colors"
+            />
+            <button
+              type="button"
+              onClick={handleGuardarBorrador}
+              disabled={itemsSeleccionados.length === 0 && !clienteSeleccionado}
+              className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-sm disabled:opacity-40 whitespace-nowrap ${
+                guardadoOk
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-sky-600 hover:bg-sky-700 text-white'
+              }`}
+            >
+              {guardadoOk ? (
+                <>
+                  <Check size={14} /> ¡Guardado!
+                </>
+              ) : (
+                <>
+                  <Save size={14} /> {cotizacionActivaId ? 'Actualizar' : 'Guardar Borrador'}
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={limpiarCotizacion}
+              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
+              title="Iniciar una nueva cotización en blanco sin borrar tus borradores guardados"
+            >
+              <FilePlus2 size={14} /> Nueva
+            </button>
+          </div>
+        </div>
+
+        {borradores.length === 0 ? (
+          <p className="text-xs text-slate-400 dark:text-slate-500 font-medium">
+            Aún no tienes cotizaciones guardadas. Guarda hasta {MAX_COTIZACIONES_GUARDADAS} presupuestos pendientes para retomarlos y editarlos sin perder tu avance.
+          </p>
+        ) : (
+          <div className="flex gap-2.5 overflow-x-auto pb-1 scrollbar-hide">
+            {borradores.map((b) => {
+              const activa = b.id === cotizacionActivaId;
+              const totalUsdB = calcularTotalBorradorUsd(b);
+              const cantItems = (b.items || []).reduce((acc, it) => acc + (it.cantidad || 0), 0);
+              const horaTxt = new Date(b.updatedAt || Date.now()).toLocaleTimeString('es-VE', {
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true
+              });
+
+              return (
+                <div
+                  key={b.id}
+                  onClick={() => cargarBorradorParaEditar(b)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      cargarBorradorParaEditar(b);
+                    }
+                  }}
+                  className={`min-w-[185px] max-w-[230px] shrink-0 p-3 rounded-2xl border-2 cursor-pointer transition-all text-left relative group ${
+                    activa
+                      ? 'border-sky-500 bg-sky-50/90 dark:bg-sky-900/30 shadow-sm'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 hover:border-sky-300 dark:hover:border-sky-700'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => handleEliminarBorrador(b.id, e)}
+                    title="Eliminar borrador"
+                    aria-label="Eliminar borrador"
+                    className="absolute top-2 right-2 p-1 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
+                  >
+                    <X size={13} />
+                  </button>
+
+                  <div className="pr-5 font-black text-xs text-slate-800 dark:text-slate-100 truncate flex items-center gap-1">
+                    {b.cliente && <UserCheck size={12} className="text-emerald-600 dark:text-emerald-400 shrink-0" />}
+                    <span className="truncate">{b.etiqueta}</span>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-[11px] font-bold">
+                    <span className="text-emerald-600 dark:text-emerald-400 font-black">
+                      ${formatUsd(totalUsdB)}
+                    </span>
+                    <span className="text-slate-400">
+                      {cantItems} {cantItems === 1 ? 'ud.' : 'uds.'} · {horaTxt}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Cuerpo 2 Columnas */}
@@ -625,8 +994,146 @@ export default function CotizacionRapida({
           </div>
         </div>
 
-        {/* COLUMNA DERECHA: Resumen y Vista Previa para WhatsApp */}
+        {/* COLUMNA DERECHA: Cliente, Resumen y Vista Previa para WhatsApp */}
         <div className="xl:col-span-5 xl:sticky xl:top-6 space-y-5">
+          {/* Card 0: Buscador / Vinculación Rápida de Cliente */}
+          <div className="bg-white dark:bg-slate-800 p-4 md:p-5 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-black text-xs uppercase tracking-wider text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                <UserSearch size={15} className="text-indigo-600 dark:text-indigo-400" />
+                Cliente (Precarga para Venta)
+              </h3>
+              {clienteSeleccionado && (
+                <button
+                  type="button"
+                  onClick={() => setClienteSeleccionado(null)}
+                  className="text-[11px] font-bold text-red-500 hover:text-red-600 inline-flex items-center gap-1"
+                >
+                  <X size={12} /> Quitar
+                </button>
+              )}
+            </div>
+
+            {clienteSeleccionado ? (
+              <div className="bg-indigo-50/80 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/70 p-3.5 rounded-2xl space-y-1.5 animate-in fade-in">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-black text-sm text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
+                    <UserCheck size={15} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    {clienteSeleccionado.nombre}
+                  </div>
+                  <span className="text-[9px] font-black uppercase tracking-wider bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-full shrink-0">
+                    Listo para pedido
+                  </span>
+                </div>
+                <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 flex flex-wrap gap-x-3 gap-y-0.5">
+                  {clienteSeleccionado.cedula && <span>C.I: {clienteSeleccionado.cedula}</span>}
+                  {clienteSeleccionado.telefono && <span>Tlf: {clienteSeleccionado.telefono}</span>}
+                  {clienteSeleccionado.courier && <span className="text-sky-700 dark:text-sky-400">{clienteSeleccionado.courier}</span>}
+                </div>
+                {clienteSeleccionado.direccion && (
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-start gap-1 pt-0.5">
+                    <MapPin size={12} className="shrink-0 mt-0.5 text-indigo-500" />
+                    <span className="line-clamp-2 leading-snug">{clienteSeleccionado.direccion}</span>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex gap-2 relative">
+                  <div className="relative flex-1">
+                    <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={busquedaCliente}
+                      onChange={(e) => {
+                        setBusquedaCliente(e.target.value);
+                        setMostrarDropdownCliente(true);
+                        setAvisoClienteFb('');
+                      }}
+                      onFocus={() => setMostrarDropdownCliente(true)}
+                      onBlur={() => setTimeout(() => setMostrarDropdownCliente(false), 200)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && busquedaCliente.trim().length >= 2 && db && appId) {
+                          e.preventDefault();
+                          buscarClienteEnFirebaseCot(false);
+                        }
+                      }}
+                      placeholder="Buscar cliente por nombre, cédula o tlf..."
+                      className="w-full pl-9 pr-8 py-2.5 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-500 transition-colors"
+                    />
+                    {busquedaCliente && (
+                      <button
+                        type="button"
+                        onClick={() => { setBusquedaCliente(''); setAvisoClienteFb(''); }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+
+                    {mostrarDropdownCliente && busquedaCliente.trim().length >= 2 && (
+                      <div className="absolute z-20 top-full left-0 right-0 mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl max-h-56 overflow-y-auto">
+                        {sugerenciasClientes.length > 0 ? (
+                          sugerenciasClientes.map((c) => (
+                            <button
+                              key={c.keyOriginal}
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => seleccionarClienteCRM(c)}
+                              className="w-full text-left p-3 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 border-b border-slate-100 dark:border-slate-700 last:border-0 transition-colors"
+                            >
+                              <div className="font-bold text-xs text-slate-800 dark:text-slate-100">{c.nombre}</div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                {c.cedula} · {c.telefono}
+                              </div>
+                              {c.direccion && c.direccion !== 'No especificada' && (
+                                <div className="text-[10px] text-indigo-600 dark:text-indigo-400 truncate mt-0.5">
+                                  {c.direccion}
+                                </div>
+                              )}
+                            </button>
+                          ))
+                        ) : (
+                          <div className="p-3 text-center text-[11px] font-bold text-slate-400">
+                            No aparece en los últimos 90 días. Pulsa &ldquo;Firebase&rdquo; para buscar en el historial.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {db && appId && (
+                    <button
+                      type="button"
+                      onClick={() => buscarClienteEnFirebaseCot(false)}
+                      disabled={buscandoClienteFb || busquedaCliente.trim().length < 2}
+                      title="Buscar este cliente en el historial antiguo de Firebase"
+                      className="px-3 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white font-black text-[11px] uppercase tracking-wider flex items-center gap-1.5 transition-colors shrink-0"
+                    >
+                      {buscandoClienteFb ? <Loader2 size={14} className="animate-spin" /> : <Database size={14} />}
+                      Firebase
+                    </button>
+                  )}
+                </div>
+
+                {avisoClienteFb && (
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/20 px-3 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800">
+                    <span>{avisoClienteFb}</span>
+                    {avisoClienteFb.includes('búsqueda amplia') && !buscandoClienteFb && (
+                      <button
+                        type="button"
+                        onClick={() => buscarClienteEnFirebaseCot(true)}
+                        className="text-[10px] font-black uppercase bg-indigo-600 text-white px-2 py-1 rounded-lg shrink-0"
+                      >
+                        Ampliar
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Card 1: Productos Seleccionados */}
           <div className="bg-white dark:bg-slate-800 p-5 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">

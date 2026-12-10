@@ -1,84 +1,67 @@
-import React, { useState, useMemo } from 'react';
-import { Users, Search, ShoppingBag, CalendarClock, DollarSign, Award, Store, Pencil, ShoppingCart, Trophy, X, Save } from 'lucide-react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import {
+  Users,
+  Search,
+  Award,
+  Store,
+  Pencil,
+  ShoppingCart,
+  Trophy,
+  X,
+  Save,
+  ChevronLeft,
+  ChevronRight,
+  Database,
+  Loader2,
+  CheckCircle,
+  AlertCircle
+} from 'lucide-react';
 import { ROLES } from '../config/constants';
+import {
+  agruparClientesDesdePedidos,
+  filtrarClientesLocal,
+  buscarPedidosClienteEnFirebase
+} from '../utils/clientes';
 
-export default function PanelClientes({ pedidos = [], perfil, onActualizarCliente, onTomarPedido }) {
+const CLIENTES_POR_PAGINA = 50;
+
+export default function PanelClientes({
+  pedidos = [],
+  perfil,
+  db,
+  appId,
+  onActualizarCliente,
+  onTomarPedido,
+  onPedidosHistoricosEncontrados
+}) {
   const [busqueda, setBusqueda] = useState('');
   const [orden, setOrden] = useState('alfabetico'); // 'alfabetico' | 'fecha' | 'compras' | 'gasto'
+  const [paginaActual, setPaginaActual] = useState(1);
   const [clienteAEditar, setClienteAEditar] = useState(null);
+
+  // Estado de búsqueda histórica bajo demanda en Firebase
+  const [buscandoFirebase, setBuscandoFirebase] = useState(false);
+  const [estadoBusquedaFb, setEstadoBusquedaFb] = useState(null); // { tipo: 'ok'|'vacio'|'error', texto, termino, puedeAmpliar, ultimoDoc }
+  const [pedidosExtraLocal, setPedidosExtraLocal] = useState([]);
+  const cacheBusquedasRef = useRef(new Map());
 
   const puedeEditar = perfil?.role === ROLES?.ADMIN || perfil?.role === 'Administración' || perfil?.role === 'Administrador';
 
-  const clientesBase = useMemo(() => {
-     const map = {};
-     if (!Array.isArray(pedidos)) return [];
+  // Combinar pedidos principales con cualquier hallazgo histórico de respaldo
+  const pedidosCombinados = useMemo(() => {
+    if (pedidosExtraLocal.length === 0) return pedidos;
+    const map = new Map();
+    pedidos.forEach((p) => map.set(p.id, p));
+    pedidosExtraLocal.forEach((p) => {
+      if (!map.has(p.id)) map.set(p.id, p);
+    });
+    return Array.from(map.values());
+  }, [pedidos, pedidosExtraLocal]);
 
-     pedidos.forEach(p => {
-        try {
-            if(!p || p.status === 'Anulado' || p.status === 'Rechazado' || p.status === 'Pendiente' || p.esPublico) return;
-            
-            const tlf = p.clienteTelefono ? String(p.clienteTelefono).trim() : '';
-            const ci = p.clienteCedula ? String(p.clienteCedula).trim() : '';
-            const nom = p.clienteNombre ? String(p.clienteNombre).trim() : 'Sin Nombre';
-
-            const key = tlf || ci || nom;
-            if (!key) return;
-
-            if (!map[key]) {
-                map[key] = {
-                    keyOriginal: key,
-                    nombre: nom,
-                    cedula: ci || 'S/N',
-                    telefono: tlf || 'S/N',
-                    direccion: p.direccion ? String(p.direccion) : 'No especificada',
-                    primeraCompra: p.fechaCreacion || 0,
-                    ultimaCompra: p.fechaCreacion || 0,
-                    totalCompras: 0,
-                    totalGastado: 0,
-                    historialProductos: {},
-                    asesoras: new Set()
-                };
-            }
-
-            const fechaPedido = p.fechaCreacion || 0;
-            if (fechaPedido > map[key].ultimaCompra) {
-                map[key].ultimaCompra = fechaPedido;
-                if (p.direccion) map[key].direccion = String(p.direccion);
-                if (nom !== 'Sin Nombre') map[key].nombre = nom; 
-            }
-
-            map[key].totalCompras += 1;
-            map[key].totalGastado += (Number(p.montoUsd) || 0);
-            if (p.asesora) map[key].asesoras.add(String(p.asesora));
-
-            if (p.carritoObj && typeof p.carritoObj === 'object') {
-                Object.entries(p.carritoObj).forEach(([prodKey, qty]) => {
-                    const safeKey = String(prodKey);
-                    if (!map[key].historialProductos[safeKey]) map[key].historialProductos[safeKey] = 0;
-                    map[key].historialProductos[safeKey] += (Number(qty) || 0);
-                });
-            }
-        } catch (errorInt) {
-            console.warn("Se omitió un pedido corrupto en el cálculo del CRM:", errorInt);
-        }
-     });
-
-     return Object.values(map).map(c => {
-         let favProd = 'Ninguno';
-         let maxQty = 0;
-         Object.entries(c.historialProductos).forEach(([prodKey, qty]) => {
-             if (qty > maxQty) {
-                 maxQty = qty;
-                 favProd = String(prodKey).replace('|', ' ');
-             }
-         });
-         return {
-             ...c,
-             productoFavorito: favProd,
-             asesorasList: Array.from(c.asesoras).join(', ')
-         };
-     });
-  }, [pedidos]);
+  const clientesBase = useMemo(
+    () => agruparClientesDesdePedidos(pedidosCombinados),
+    [pedidosCombinados]
+  );
 
   // Rankings para el Dashboard Top VIP
   const topClientesGasto = useMemo(() => {
@@ -91,24 +74,117 @@ export default function PanelClientes({ pedidos = [], perfil, onActualizarClient
 
   // Clientes a mostrar en la vista principal (con filtros y orden)
   const clientesProcesados = useMemo(() => {
-      let array = [...clientesBase];
-      
-      if (busqueda && busqueda.trim() !== '') {
-         const b = String(busqueda).toLowerCase().trim();
-         array = array.filter(c => 
-             String(c.nombre || '').toLowerCase().includes(b) || 
-             String(c.telefono || '').toLowerCase().includes(b) || 
-             String(c.cedula || '').toLowerCase().includes(b)
-         );
-      }
+      let array = filtrarClientesLocal(clientesBase, busqueda);
 
-      if (orden === 'alfabetico') array.sort((a,b) => String(a.nombre).localeCompare(String(b.nombre)));
-      if (orden === 'fecha') array.sort((a,b) => (b.ultimaCompra || 0) - (a.ultimaCompra || 0));
-      if (orden === 'compras') array.sort((a,b) => (b.totalCompras || 0) - (a.totalCompras || 0));
-      if (orden === 'gasto') array.sort((a,b) => (b.totalGastado || 0) - (a.totalGastado || 0));
+      if (orden === 'alfabetico') array = [...array].sort((a,b) => String(a.nombre).localeCompare(String(b.nombre)));
+      if (orden === 'fecha') array = [...array].sort((a,b) => (b.ultimaCompra || 0) - (a.ultimaCompra || 0));
+      if (orden === 'compras') array = [...array].sort((a,b) => (b.totalCompras || 0) - (a.totalCompras || 0));
+      if (orden === 'gasto') array = [...array].sort((a,b) => (b.totalGastado || 0) - (a.totalGastado || 0));
 
       return array;
   }, [clientesBase, busqueda, orden]);
+
+  // Reiniciar a página 1 cuando cambie búsqueda u orden
+  useEffect(() => {
+    setPaginaActual(1);
+  }, [busqueda, orden]);
+
+  const totalPaginas = Math.max(1, Math.ceil(clientesProcesados.length / CLIENTES_POR_PAGINA));
+  const paginaSegura = Math.min(paginaActual, totalPaginas);
+  const indiceInicio = (paginaSegura - 1) * CLIENTES_POR_PAGINA;
+  const indiceFin = Math.min(indiceInicio + CLIENTES_POR_PAGINA, clientesProcesados.length);
+
+  const clientesPaginados = useMemo(
+    () => clientesProcesados.slice(indiceInicio, indiceInicio + CLIENTES_POR_PAGINA),
+    [clientesProcesados, indiceInicio]
+  );
+
+  const paginasVisibles = useMemo(() => {
+    if (totalPaginas <= 7) {
+      return Array.from({ length: totalPaginas }, (_, idx) => idx + 1);
+    }
+    const set = new Set([1, totalPaginas, paginaSegura, paginaSegura - 1, paginaSegura + 1]);
+    return Array.from(set)
+      .filter((n) => n >= 1 && n <= totalPaginas)
+      .sort((a, b) => a - b);
+  }, [totalPaginas, paginaSegura]);
+
+  const buscarEnHistorialFirebase = async ({ modoAmplio = false, cursor = null } = {}) => {
+    const term = busqueda.trim();
+    if (term.length < 2 || !db || !appId || buscandoFirebase) return;
+
+    const cacheKey = `${term.toLowerCase()}|${modoAmplio ? 'amplio' : 'rapido'}`;
+    if (!cursor && cacheBusquedasRef.current.has(cacheKey)) {
+      const cached = cacheBusquedasRef.current.get(cacheKey);
+      setEstadoBusquedaFb({
+        tipo: cached.pedidos.length > 0 ? 'ok' : 'vacio',
+        texto:
+          cached.pedidos.length > 0
+            ? `Resultado en caché: ${cached.pedidos.length} pedido(s) históricos encontrados para "${term}" (0 lecturas extra).`
+            : `No se hallaron pedidos históricos previos para "${term}" (caché de sesión).`,
+        termino: term,
+        puedeAmpliar: !modoAmplio || cached.hayMasHistorial,
+        ultimoDoc: cached.ultimoDoc
+      });
+      return;
+    }
+
+    setBuscandoFirebase(true);
+    try {
+      const haceNoventa = Date.now() - 90 * 24 * 60 * 60 * 1000;
+      const res = await buscarPedidosClienteEnFirebase({
+        db,
+        appId,
+        termino: term,
+        modoAmplio,
+        cursorAnterior: cursor,
+        fechaCorteMs: haceNoventa
+      });
+
+      if (!cursor) {
+        cacheBusquedasRef.current.set(cacheKey, res);
+      }
+
+      if (res.pedidos.length > 0) {
+        if (onPedidosHistoricosEncontrados) {
+          onPedidosHistoricosEncontrados(res.pedidos);
+        } else {
+          setPedidosExtraLocal((prev) => {
+            const ids = new Set(prev.map((x) => x.id));
+            return [...prev, ...res.pedidos.filter((x) => !ids.has(x.id))];
+          });
+        }
+        setEstadoBusquedaFb({
+          tipo: 'ok',
+          texto: `Se recuperaron ${res.pedidos.length} pedido(s) del historial de Firebase para "${term}" y se integraron a tu búsqueda.`,
+          termino: term,
+          puedeAmpliar: res.hayMasHistorial,
+          ultimoDoc: res.ultimoDoc
+        });
+      } else {
+        setEstadoBusquedaFb({
+          tipo: 'vacio',
+          texto: res.usoFallback
+            ? `No se encontraron coincidencias para "${term}" en este bloque del historial antiguo.`
+            : `No se encontraron coincidencias exactas por prefijo para "${term}".`,
+          termino: term,
+          puedeAmpliar: res.hayMasHistorial,
+          ultimoDoc: res.ultimoDoc
+        });
+      }
+    } catch (err) {
+      console.error('Error buscando cliente en Firebase:', err);
+      setEstadoBusquedaFb({
+        tipo: 'error',
+        texto: 'Ocurrió un error al consultar el historial en Firebase. Revisa tu conexión e intenta de nuevo.',
+        termino: term,
+        puedeAmpliar: false,
+        ultimoDoc: null
+      });
+    } finally {
+      setBuscandoFirebase(false);
+    }
+  };
 
   const handleGuardarEdicion = (e) => {
      e.preventDefault();
@@ -167,13 +243,55 @@ export default function PanelClientes({ pedidos = [], perfil, onActualizarClient
 
        {/* CONTROLES BÚSQUEDA Y ORDEN */}
        <div className="bg-white dark:bg-slate-800 p-6 rounded-[2rem] shadow-sm border border-slate-200 dark:border-slate-700 transition-colors">
-          <div className="flex flex-col md:flex-row gap-4 justify-between items-center">
-             <div className="relative w-full md:w-1/2">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18}/>
-                <input type="text" placeholder="Buscar por nombre, cédula o teléfono..." className="w-full pl-11 pr-4 py-3 border-2 border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-900 text-sm font-bold outline-none focus:border-sky-500 transition-colors" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+          <div className="flex flex-col xl:flex-row gap-4 justify-between items-stretch xl:items-center">
+             <div className="flex flex-col sm:flex-row gap-2.5 w-full xl:w-3/5">
+                <div className="relative flex-1">
+                   <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18}/>
+                   <input
+                     type="text"
+                     placeholder="Buscar por nombre, cédula o teléfono..."
+                     className="w-full pl-11 pr-9 py-3 border-2 border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-900 text-sm font-bold outline-none focus:border-sky-500 transition-colors"
+                     value={busqueda}
+                     onChange={(e) => {
+                       setBusqueda(e.target.value);
+                       if (estadoBusquedaFb && e.target.value.trim() !== estadoBusquedaFb.termino) {
+                         setEstadoBusquedaFb(null);
+                       }
+                     }}
+                     onKeyDown={(e) => {
+                       if (e.key === 'Enter' && busqueda.trim().length >= 2 && db && appId) {
+                         e.preventDefault();
+                         buscarEnHistorialFirebase({ modoAmplio: false });
+                       }
+                     }}
+                   />
+                   {busqueda && (
+                     <button
+                       type="button"
+                       onClick={() => { setBusqueda(''); setEstadoBusquedaFb(null); }}
+                       className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5"
+                       aria-label="Limpiar búsqueda"
+                     >
+                       <X size={16}/>
+                     </button>
+                   )}
+                </div>
+
+                {db && appId && (
+                  <button
+                    type="button"
+                    onClick={() => buscarEnHistorialFirebase({ modoAmplio: false })}
+                    disabled={buscandoFirebase || busqueda.trim().length < 2}
+                    title="Consulta directamente en Firebase clientes fuera del rango reciente de 90 días"
+                    className="px-4 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-colors shadow-sm shrink-0 whitespace-nowrap"
+                  >
+                    {buscandoFirebase ? <Loader2 size={15} className="animate-spin" /> : <Database size={15} />}
+                    {buscandoFirebase ? 'Buscando...' : 'Buscar en Firebase'}
+                  </button>
+                )}
              </div>
              
-             <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto scrollbar-hide bg-slate-50 dark:bg-slate-900 p-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
+             <div className="flex items-center gap-2 w-full xl:w-auto overflow-x-auto scrollbar-hide bg-slate-50 dark:bg-slate-900 p-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
                 <span className="text-[10px] font-black uppercase text-slate-400 ml-2 whitespace-nowrap">Ordenar:</span>
                 <button onClick={()=>setOrden('alfabetico')} className={`px-4 py-2 text-xs font-bold rounded-lg whitespace-nowrap transition-all ${orden==='alfabetico'?'bg-white dark:bg-slate-700 shadow text-sky-700 dark:text-sky-400':'text-slate-500 hover:text-slate-700'}`}>A-Z</button>
                 <button onClick={()=>setOrden('fecha')} className={`px-4 py-2 text-xs font-bold rounded-lg whitespace-nowrap transition-all ${orden==='fecha'?'bg-white dark:bg-slate-700 shadow text-sky-700 dark:text-sky-400':'text-slate-500 hover:text-slate-700'}`}>Última Compra</button>
@@ -182,20 +300,76 @@ export default function PanelClientes({ pedidos = [], perfil, onActualizarClient
              </div>
           </div>
 
+          {/* Barra informativa de resultados de búsqueda histórica en Firebase */}
+          {estadoBusquedaFb && (
+            <div className={`mt-4 p-3.5 rounded-2xl border text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              estadoBusquedaFb.tipo === 'ok'
+                ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                : estadoBusquedaFb.tipo === 'vacio'
+                  ? 'bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                  : 'bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800'
+            }`}>
+              <div className="flex items-center gap-2">
+                {estadoBusquedaFb.tipo === 'ok' ? <CheckCircle size={16} className="shrink-0" /> : <AlertCircle size={16} className="shrink-0" />}
+                <span>{estadoBusquedaFb.texto}</span>
+              </div>
+              {estadoBusquedaFb.puedeAmpliar && !buscandoFirebase && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    buscarEnHistorialFirebase({
+                      modoAmplio: true,
+                      cursor: estadoBusquedaFb.ultimoDoc || null
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black uppercase tracking-wider shrink-0 transition-colors"
+                >
+                  {estadoBusquedaFb.ultimoDoc ? 'Buscar más atrás en historial' : 'Buscar por apellido / acentos'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Resumen de paginación superior */}
+          {clientesProcesados.length > 0 && (
+            <div className="mt-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-bold text-slate-500 dark:text-slate-400">
+              <span>
+                Mostrando <strong className="text-slate-800 dark:text-slate-100">{indiceInicio + 1}–{indiceFin}</strong> de <strong className="text-slate-800 dark:text-slate-100">{clientesProcesados.length}</strong> clientes {busqueda.trim() ? 'encontrados' : 'cargados'} (50 por página)
+              </span>
+              {totalPaginas > 1 && (
+                <span className="text-[11px] uppercase tracking-wider text-sky-600 dark:text-sky-400 font-black">
+                  Página {paginaSegura} de {totalPaginas}
+                </span>
+              )}
+            </div>
+          )}
+
           {clientesProcesados.length === 0 && (
-             <div className="p-12 text-center text-slate-400 font-bold border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-3xl mt-6">
-                 No se encontraron coincidencias.
+             <div className="p-10 text-center text-slate-400 font-bold border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-3xl mt-6 space-y-3">
+                 <div>No se encontraron coincidencias en los últimos 90 días cargados en memoria.</div>
+                 {busqueda.trim().length >= 2 && db && appId && (
+                   <button
+                     type="button"
+                     onClick={() => buscarEnHistorialFirebase({ modoAmplio: false })}
+                     disabled={buscandoFirebase}
+                     className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black uppercase tracking-wider shadow-md transition-colors disabled:opacity-60"
+                   >
+                     {buscandoFirebase ? <Loader2 size={15} className="animate-spin" /> : <Database size={15} />}
+                     Buscar &ldquo;{busqueda.trim()}&rdquo; en historial de Firebase
+                   </button>
+                 )}
              </div>
           )}
 
           {/* VISTA ESCRITORIO: TABLA */}
-          {clientesProcesados.length > 0 && (
-             <div className="hidden lg:block mt-6 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+          {clientesPaginados.length > 0 && (
+             <div className="hidden lg:block mt-4 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
                <table className="w-full text-left text-sm border-collapse">
                   <thead>
                     <tr className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-b dark:border-slate-700">
+                      <th className="p-4 font-black tracking-wide text-center w-14">#</th>
                       <th className="p-4 font-black tracking-wide">Cliente</th>
-                      <th className="p-4 font-black tracking-wide">Contacto</th>
+                      <th className="p-4 font-black tracking-wide">Contacto y Dirección</th>
                       <th className="p-4 font-black tracking-wide">Producto Principal</th>
                       <th className="p-4 font-black tracking-wide text-center">Compras</th>
                       <th className="p-4 font-black tracking-wide text-right">Monto Acumulado</th>
@@ -203,8 +377,15 @@ export default function PanelClientes({ pedidos = [], perfil, onActualizarClient
                     </tr>
                   </thead>
                   <tbody>
-                     {clientesProcesados.map((c, i) => (
-                        <tr key={i} className="border-b border-slate-100 dark:border-slate-700/50 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
+                     {clientesPaginados.map((c, i) => {
+                        const numeroGlobal = indiceInicio + i + 1;
+                        return (
+                        <tr key={c.keyOriginal || numeroGlobal} className="border-b border-slate-100 dark:border-slate-700/50 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
+                           <td className="p-4 text-center">
+                              <span className="inline-flex items-center justify-center min-w-[28px] h-7 px-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-black text-xs">
+                                {numeroGlobal}
+                              </span>
+                           </td>
                            <td className="p-4">
                               <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
                                  {c.nombre} {c.totalCompras >= 3 && <Award size={14} className="text-amber-500"/>}
@@ -213,7 +394,7 @@ export default function PanelClientes({ pedidos = [], perfil, onActualizarClient
                            </td>
                            <td className="p-4">
                               <div className="text-xs font-medium text-slate-600 dark:text-slate-300">{c.telefono}</div>
-                              <div className="text-[10px] text-slate-500 truncate max-w-[150px]" title={c.direccion}>{c.direccion}</div>
+                              <div className="text-[10px] text-slate-500 truncate max-w-[220px]" title={c.direccion}>{c.direccion}</div>
                            </td>
                            <td className="p-4">
                               <div className="text-xs font-bold text-sky-700 dark:text-sky-400 truncate max-w-[200px]">{c.productoFavorito}</div>
@@ -226,7 +407,7 @@ export default function PanelClientes({ pedidos = [], perfil, onActualizarClient
                            </td>
                            <td className="p-4">
                               <div className="flex items-center justify-center gap-2">
-                                 <button onClick={() => onTomarPedido && onTomarPedido(c)} title="Tomar Pedido" className="p-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-lg transition-colors border border-indigo-200">
+                                 <button onClick={() => onTomarPedido && onTomarPedido(c)} title="Tomar Pedido (lleva datos y dirección)" className="p-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-lg transition-colors border border-indigo-200">
                                     <ShoppingCart size={16}/>
                                  </button>
                                  {puedeEditar && (
@@ -237,25 +418,33 @@ export default function PanelClientes({ pedidos = [], perfil, onActualizarClient
                               </div>
                            </td>
                         </tr>
-                     ))}
+                        );
+                     })}
                   </tbody>
                </table>
              </div>
           )}
 
           {/* VISTA MÓVIL/TABLET: TARJETAS */}
-          {clientesProcesados.length > 0 && (
-             <div className="grid lg:hidden grid-cols-1 md:grid-cols-2 gap-4 mt-6">
-                {clientesProcesados.map((c, i) => (
-                   <div key={i} className="bg-white dark:bg-slate-800 p-5 rounded-2xl border-2 border-slate-100 dark:border-slate-700 shadow-sm flex flex-col h-full relative">
+          {clientesPaginados.length > 0 && (
+             <div className="grid lg:hidden grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                {clientesPaginados.map((c, i) => {
+                   const numeroGlobal = indiceInicio + i + 1;
+                   return (
+                   <div key={c.keyOriginal || numeroGlobal} className="bg-white dark:bg-slate-800 p-5 rounded-2xl border-2 border-slate-100 dark:border-slate-700 shadow-sm flex flex-col h-full relative">
                       
                       {c.totalCompras >= 3 && (
                          <div className="absolute top-4 right-4 bg-amber-100 text-amber-700 p-1.5 rounded-full"><Award size={14}/></div>
                       )}
                       
-                      <div className="flex flex-col mb-3 pr-8">
-                         <h3 className="text-base font-black text-slate-800 dark:text-slate-100 leading-tight">{c.nombre}</h3>
-                         <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mt-0.5">C.I: {c.cedula}</span>
+                      <div className="flex items-start gap-2.5 mb-3 pr-8">
+                         <span className="inline-flex items-center justify-center min-w-[26px] h-6 px-1.5 rounded-lg bg-sky-100 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300 font-black text-[11px] shrink-0 mt-0.5">
+                            #{numeroGlobal}
+                         </span>
+                         <div className="flex flex-col min-w-0">
+                            <h3 className="text-base font-black text-slate-800 dark:text-slate-100 leading-tight">{c.nombre}</h3>
+                            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mt-0.5">C.I: {c.cedula}</span>
+                         </div>
                       </div>
 
                       <div className="space-y-1.5 mb-4 flex-grow">
@@ -293,8 +482,60 @@ export default function PanelClientes({ pedidos = [], perfil, onActualizarClient
                          )}
                       </div>
                    </div>
-                ))}
+                   );
+                })}
              </div>
+          )}
+
+          {/* CONTROLES DE PAGINACIÓN (50 POR PÁGINA) */}
+          {totalPaginas > 1 && (
+            <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                Página {paginaSegura} de {totalPaginas} · {clientesProcesados.length} clientes en total
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap justify-center">
+                <button
+                  type="button"
+                  disabled={paginaSegura <= 1}
+                  onClick={() => setPaginaActual((p) => Math.max(1, p - 1))}
+                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 flex items-center gap-1 transition-colors"
+                >
+                  <ChevronLeft size={14} /> Anterior
+                </button>
+
+                {paginasVisibles.map((num, idx) => {
+                  const prevNum = paginasVisibles[idx - 1];
+                  const mostrarPuntos = prevNum && num - prevNum > 1;
+                  return (
+                    <React.Fragment key={num}>
+                      {mostrarPuntos && (
+                        <span className="px-1.5 text-xs font-bold text-slate-400">…</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setPaginaActual(num)}
+                        className={`min-w-[34px] h-9 px-2.5 rounded-xl text-xs font-black transition-all ${
+                          num === paginaSegura
+                            ? 'bg-sky-600 text-white shadow-sm'
+                            : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-sky-400'
+                        }`}
+                      >
+                        {num}
+                      </button>
+                    </React.Fragment>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  disabled={paginaSegura >= totalPaginas}
+                  onClick={() => setPaginaActual((p) => Math.min(totalPaginas, p + 1))}
+                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 flex items-center gap-1 transition-colors"
+                >
+                  Siguiente <ChevronRight size={14} />
+                </button>
+              </div>
+            </div>
           )}
        </div>
 

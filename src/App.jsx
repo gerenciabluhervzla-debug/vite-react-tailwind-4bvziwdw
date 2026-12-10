@@ -381,6 +381,17 @@ export default function App() {
     }
   };
 
+  // Fusionar pedidos históricos recuperados bajo demanda (CRM / Cotizaciones) sin duplicar
+  const combinarPedidosHistoricos = useCallback((nuevos = []) => {
+    if (!Array.isArray(nuevos) || nuevos.length === 0) return;
+    setPedidos((prev) => {
+      const ids = new Set(prev.map((p) => p.id));
+      const faltantes = nuevos.filter((p) => p && p.id && !ids.has(p.id));
+      if (faltantes.length === 0) return prev;
+      return [...prev, ...faltantes];
+    });
+  }, []);
+
   const handleTomarPedido = (cliente) => {
     setClienteParaPedido(cliente);
     setActiveTab('ventas');
@@ -620,7 +631,7 @@ export default function App() {
               <div className="print:hidden">
 
                 {/* PASAMOS CLIENTEPRECARGADO AL PANEL DE VENTAS (SI LO SOPORTA LUEGO) */}
-                {activeTab === 'ventas' && showVentas && <PanelVentas perfil={userProfile} pedidos={pedidos} catalogo={catalogo} stock={stockInventario} config={configGral} db={db} appId={appId} loggear={loggear} dialogs={dialogs} cambiarEstadoPedido={cambiarEstadoPedido} clientePreCargado={clienteParaPedido} setClientePreCargado={setClienteParaPedido} />}
+                {activeTab === 'ventas' && showVentas && <PanelVentas perfil={userProfile} pedidos={pedidos} catalogo={catalogo} stock={stockInventario} config={configGral} db={db} appId={appId} loggear={loggear} dialogs={dialogs} cambiarEstadoPedido={cambiarEstadoPedido} clientePreCargado={clienteParaPedido} setClientePreCargado={setClienteParaPedido} onPedidosHistoricosEncontrados={combinarPedidosHistoricos} />}
 
                 {/* RENDERIZADO DEL NUEVO PANEL DE CONSIGNACIONES */}
                 {activeTab === 'consignaciones' && showConsignaciones && <PanelConsignaciones perfil={userProfile} catalogo={catalogo} stock={stockInventario} config={configGral} db={db} appId={appId} loggear={loggear} dialogs={dialogs} />}
@@ -631,7 +642,7 @@ export default function App() {
                 {activeTab === 'recepcion' && showRecepcion && <PanelRecepcion pedidos={pedidos} catalogo={catalogo} stock={stockInventario} perfil={userProfile} db={db} appId={appId} loggear={loggear} dialogs={dialogs} />}
 
                 {/* INYECCIÓN DE LOS HANDLERS AL PANEL CLIENTES */}
-                {activeTab === 'clientes' && showClientes && <PanelClientes pedidos={pedidos} perfil={userProfile} onActualizarCliente={handleActualizarCliente} onTomarPedido={handleTomarPedido} />}
+                {activeTab === 'clientes' && showClientes && <PanelClientes pedidos={pedidos} perfil={userProfile} db={db} appId={appId} onActualizarCliente={handleActualizarCliente} onTomarPedido={handleTomarPedido} onPedidosHistoricosEncontrados={combinarPedidosHistoricos} />}
 
                 {activeTab === 'reportes' && showReportes && <PanelReportes perfil={userProfile} pedidos={pedidos} catalogo={catalogo} stock={stockInventario} onCargarPorRango={cargarPedidosPorRango} />}
                 {activeTab === 'inventario' && showInventario && <PanelInventario stock={stockInventario} notas={notasInventario} catalogo={catalogo} movimientos={movimientos} pedidos={pedidos} db={db} appId={appId} loggear={loggear} perfil={userProfile} dialogs={dialogs} />}

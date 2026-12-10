@@ -7,10 +7,12 @@ import { updateDoc, doc, addDoc, collection } from 'firebase/firestore';
 import { WORKER_GEMINI_URL, URL_GOOGLE_SCRIPT } from '../config/firebase';
 import { compressImage, fileToBase64 } from '../utils/image';
 import { ROLES } from '../config/constants';
+import { limpiarCampoContacto } from '../utils/clientes';
+import { eliminarBorradorCotizacion } from '../utils/cotizacionStorage';
 
 export default function PanelVentas({
   perfil, pedidos, catalogo, stock, config, db, appId, loggear, dialogs, cambiarEstadoPedido,
-  clientePreCargado, setClientePreCargado // Props para recibir datos del CRM
+  clientePreCargado, setClientePreCargado, onPedidosHistoricosEncontrados // Props CRM e historial
 }) {
 
   const puedeCrear = [ROLES.ADMIN, ROLES.VENTAS, ROLES.ADMINISTRACION].includes(perfil?.role);
@@ -59,6 +61,8 @@ export default function PanelVentas({
 
   const [mostrarSugerencias, setMostrarSugerencias] = useState(false);
   const [mismoClienteRetira, setMismoClienteRetira] = useState(false);
+  const [cotizacionOrigenId, setCotizacionOrigenId] = useState(null);
+  const [borradoresRefreshKey, setBorradoresRefreshKey] = useState(0);
 
   const pedidosWeb = pedidos.filter(p => p.esPublico && p.status === 'Por Pagar / Cotización');
   const enEspera = pedidos.filter(p => p.status === 'En Espera (Sin Stock)');
@@ -81,29 +85,52 @@ export default function PanelVentas({
 
   useEffect(() => {
     if (clientePreCargado) {
+      const dirLimpia = limpiarCampoContacto(clientePreCargado.direccion, ['No especificada']);
+      const ciLimpia = limpiarCampoContacto(clientePreCargado.cedula, ['S/N']);
+      const tlfLimpio = limpiarCampoContacto(clientePreCargado.telefono, ['S/N']);
+      const tipoRaw = clientePreCargado.tipoDespacho === 'Entrega en tienda'
+        ? 'Tienda'
+        : clientePreCargado.tipoDespacho;
+      const tipoFinal = ['Nacional', 'Tienda', 'Delivery'].includes(tipoRaw)
+        ? tipoRaw
+        : 'Nacional';
+
       setFormData(prev => ({
         ...prev,
         clienteNombre: clientePreCargado.nombre || '',
-        clienteCedula: clientePreCargado.cedula || '',
-        clienteTelefono: clientePreCargado.telefono || '',
-        tipoDespacho: 'Tienda'
+        clienteCedula: ciLimpia,
+        clienteTelefono: tlfLimpio,
+        direccion: dirLimpia,
+        courier: clientePreCargado.courier || prev.courier,
+        tipoDespacho: tipoFinal
       }));
       setMismoClienteRetira(false);
+      if (puedeCrear) setVista('nuevo');
 
       if (setClientePreCargado) {
         setClientePreCargado(null);
       }
     }
-  }, [clientePreCargado, setClientePreCargado]);
+  }, [clientePreCargado, setClientePreCargado, puedeCrear]);
 
   const clientesUnicos = useMemo(() => {
     const map = new Map();
     pedidos.forEach(p => {
-      if (p.clienteNombre && !map.has(p.clienteNombre.toLowerCase())) {
-        map.set(p.clienteNombre.toLowerCase(), {
+      if (!p.clienteNombre) return;
+      const key = p.clienteNombre.toLowerCase().trim();
+      const dirLimpia = limpiarCampoContacto(p.direccion, ['No especificada']);
+      const ciLimpia = limpiarCampoContacto(p.clienteCedula, ['S/N']);
+      const tlfLimpio = limpiarCampoContacto(p.clienteTelefono, ['S/N']);
+      const existente = map.get(key);
+
+      if (!existente || (p.fechaCreacion || 0) >= (existente.fechaCreacion || 0)) {
+        map.set(key, {
           nombre: p.clienteNombre,
-          cedula: p.clienteCedula || '',
-          telefono: p.clienteTelefono || ''
+          cedula: ciLimpia || existente?.cedula || '',
+          telefono: tlfLimpio || existente?.telefono || '',
+          direccion: dirLimpia || existente?.direccion || '',
+          courier: p.courier || existente?.courier || '',
+          fechaCreacion: p.fechaCreacion || 0
         });
       }
     });
@@ -368,27 +395,57 @@ export default function PanelVentas({
     setFormData(defaultForm);
     setEditId(null);
     setPedidoDevuelto(null);
+    setCotizacionOrigenId(null);
   };
 
-  const cargarCotizacionEnVenta = ({ carritoObj, preciosPersonalizados, productos, descuentoPorcentaje, tipoEnvio, agenciaEnvio, costoEnvio }) => {
+  const cargarCotizacionEnVenta = ({
+    carritoObj,
+    preciosPersonalizados,
+    productos,
+    descuentoPorcentaje,
+    tipoEnvio,
+    agenciaEnvio,
+    costoEnvio,
+    cliente,
+    cotizacionId
+  }) => {
     const base = editId ? defaultForm : formData;
     const envioNum = parseFloat(costoEnvio) || 0;
+    const tipoClienteRaw = cliente?.tipoDespacho === 'Entrega en tienda'
+      ? 'Tienda'
+      : cliente?.tipoDespacho;
+    const tipoClienteValido = ['Nacional', 'Tienda', 'Delivery'].includes(tipoClienteRaw)
+      ? tipoClienteRaw
+      : null;
+
     const nuevoTipoDespacho =
       tipoEnvio === 'delivery'
         ? 'Delivery'
         : tipoEnvio === 'nacional'
           ? 'Nacional'
-          : base.tipoDespacho;
+          : (tipoClienteValido || base.tipoDespacho);
+
+    const clienteDir = cliente ? limpiarCampoContacto(cliente.direccion, ['No especificada']) : '';
+    const clienteCi = cliente ? limpiarCampoContacto(cliente.cedula, ['S/N']) : '';
+    const clienteTlf = cliente ? limpiarCampoContacto(cliente.telefono, ['S/N']) : '';
 
     setEditId(null);
     setPedidoDevuelto(null);
+    setCotizacionOrigenId(cotizacionId || null);
     setFormData({
       ...base,
       esAbono: false,
       asesora: base.asesora || perfil?.nombre || '',
       tasa: config?.tasaDia || base.tasa || '1',
       tipoDespacho: nuevoTipoDespacho,
-      courier: tipoEnvio === 'nacional' && agenciaEnvio ? agenciaEnvio : base.courier,
+      courier:
+        (tipoEnvio === 'nacional' && agenciaEnvio)
+          ? agenciaEnvio
+          : (cliente?.courier || agenciaEnvio || base.courier),
+      clienteNombre: cliente?.nombre || base.clienteNombre,
+      clienteCedula: clienteCi || base.clienteCedula,
+      clienteTelefono: clienteTlf || base.clienteTelefono,
+      direccion: clienteDir || base.direccion,
       carritoObj,
       carritoObsequiosObj: null,
       preciosPersonalizados: preciosPersonalizados || {},
@@ -458,8 +515,10 @@ export default function PanelVentas({
     setFormData(prev => ({
       ...prev,
       clienteNombre: cliente.nombre,
-      clienteCedula: cliente.cedula,
-      clienteTelefono: cliente.telefono
+      clienteCedula: cliente.cedula || prev.clienteCedula,
+      clienteTelefono: cliente.telefono || prev.clienteTelefono,
+      direccion: cliente.direccion || prev.direccion,
+      courier: cliente.courier || prev.courier
     }));
     setMostrarSugerencias(false);
   };
@@ -711,6 +770,10 @@ export default function PanelVentas({
         dialogs.alert(formData.esAbono ? 'Abono enviado a administración para su validación.' : (finalStatus === 'Pendiente' ? `Orden registrada con éxito. Entrega pautada: ${fechaDespachoStr}` : `Guardado en Lista de Espera.`), "Aviso");
       }
 
+      if (cotizacionOrigenId) {
+        eliminarBorradorCotizacion(cotizacionOrigenId);
+        setBorradoresRefreshKey((k) => k + 1);
+      }
       cancelarEdicion();
       setVista('historial');
       setTextoCrudo('');
@@ -789,11 +852,16 @@ export default function PanelVentas({
             catalogo={catalogo}
             stock={stock}
             config={config}
+            pedidos={pedidos}
+            db={db}
+            appId={appId}
             tasaActualizadaHoy={tasaActualizadaHoy}
             isGlobalDiscountActive={isGlobalDiscountActive}
             globalDiscountPercent={globalDiscountPercent}
             dialogs={dialogs}
             onPasarAVenta={cargarCotizacionEnVenta}
+            onPedidosHistoricosEncontrados={onPedidosHistoricosEncontrados}
+            borradoresRefreshKey={borradoresRefreshKey}
           />
         </div>
       )}
