@@ -34,11 +34,11 @@ export default function VistaImpresion({ pedidos, numeracion = {}, mantenerOrden
             </div>
 
             {/* ENCABEZADO: AGENCIA Y MODALIDAD */}
-            <div className="flex justify-between items-center border-b-2 border-black pb-1.5 mb-1.5 pl-8">
+            <div className="flex justify-between items-center gap-2 border-b-2 border-black pb-1.5 mb-1.5 pl-8">
               {isNacional && (
-                 <div className="text-lg font-black uppercase leading-none tracking-tight">
+                 <div className={`${isTealcaCredito ? 'text-[13px]' : 'text-lg'} font-black uppercase leading-tight tracking-tight`}>
                     {isTealcaCredito
-                      ? pedido.courier
+                      ? `TEALCA - CREDITO - ${RIF_EMPRESA_TEALCA.replace(/^([A-Z])-/i, '$1')}`
                       : `${pedido.courier} - ${pedido.pagoEnvio === 'PAGADO' ? 'PAGADO' : 'C.O.D'}`}
                  </div>
               )}
@@ -53,20 +53,8 @@ export default function VistaImpresion({ pedidos, numeracion = {}, mantenerOrden
                  </div>
               )}
               {/* Logo pequeño a la derecha */}
-              <img src={BRAND_LOGO} alt="Bluher" className="h-5 grayscale object-contain ml-auto" />
+              <img src={BRAND_LOGO} alt="Bluher" className="h-5 shrink-0 grayscale object-contain ml-auto" />
             </div>
-
-            {/* BANNER ALIADO TEALCA: ENVÍO A CRÉDITO + RIF EN GRANDE */}
-            {isTealcaCredito && (
-              <div className="flex items-center justify-between gap-2 bg-gray-100 border-2 border-black rounded-md px-2 py-1 mb-1.5">
-                <span className="text-xs font-black uppercase tracking-tight leading-none">
-                  ENVÍO A CRÉDITO
-                </span>
-                <span className="text-lg font-black tracking-wide leading-none whitespace-nowrap">
-                  {RIF_EMPRESA_TEALCA}
-                </span>
-              </div>
-            )}
 
             {/* DATOS DEL CLIENTE COMPACTOS */}
             <div className="text-[11px] leading-tight space-y-1">
