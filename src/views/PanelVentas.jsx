@@ -8,7 +8,7 @@ import { DEFAULT_ZONAS_DELIVERY } from '../utils/zonasDelivery';
 import { updateDoc, doc, addDoc, collection } from 'firebase/firestore';
 import { WORKER_GEMINI_URL, URL_GOOGLE_SCRIPT } from '../config/firebase';
 import { compressImage, fileToBase64, obtenerFotosProductosPedido } from '../utils/image';
-import { ROLES } from '../config/constants';
+import { ROLES, RIF_EMPRESA_TEALCA, esTealcaEnvioCredito } from '../config/constants';
 import { limpiarCampoContacto } from '../utils/clientes';
 import { eliminarBorradorCotizacion } from '../utils/cotizacionStorage';
 import { analizarPagoPedido, tieneDesglosePagos } from '../utils/pagos';
@@ -1018,8 +1018,13 @@ export default function PanelVentas({
                   <label className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 mb-1.5 ml-2 transition-colors">Modalidad de Envío</label>
                   <select name="pagoEnvio" value={formData.pagoEnvio} onChange={(e) => setFormData({ ...formData, pagoEnvio: e.target.value })} className="p-3.5 border-2 rounded-2xl bg-slate-50 dark:bg-slate-900 outline-none focus:border-sky-500 transition-all font-bold cursor-pointer shadow-sm border-slate-100 dark:border-slate-700 text-slate-700 dark:text-slate-200">
                     <option value="COD">Cobro en Destino (COD)</option>
-                    <option value="PAGADO">Envío Pagado</option>
+                    <option value="PAGADO">{String(formData.courier || '').toUpperCase().includes('TEALCA') ? 'Envío Pagado (Tealca: Envío a Crédito)' : 'Envío Pagado'}</option>
                   </select>
+                  {esTealcaEnvioCredito(formData) && (
+                    <span className="text-[10px] font-black text-emerald-700 dark:text-emerald-400 mt-1.5 ml-2">
+                      Aliado Tealca: la guía saldrá como ENVÍO A CRÉDITO · RIF {RIF_EMPRESA_TEALCA}
+                    </span>
+                  )}
                 </div>
               </>
             )}
@@ -1416,7 +1421,7 @@ export default function PanelVentas({
                                   <>
                                     {p.courier}
                                     <span className={`px-1.5 py-0.5 rounded text-[9px] border ${p.pagoEnvio === 'PAGADO' ? 'bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-900/50 dark:text-emerald-400' : 'bg-orange-100 text-orange-700 border-orange-200 dark:bg-orange-900/50 dark:text-orange-400'}`}>
-                                      {p.pagoEnvio === 'PAGADO' ? 'PAGADO' : 'COD'}
+                                      {esTealcaEnvioCredito(p) ? `ENVÍO A CRÉDITO · ${RIF_EMPRESA_TEALCA}` : (p.pagoEnvio === 'PAGADO' ? 'PAGADO' : 'COD')}
                                     </span>
                                   </>
                                 )}

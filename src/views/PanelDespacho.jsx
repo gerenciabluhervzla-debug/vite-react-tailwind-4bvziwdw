@@ -8,7 +8,7 @@ import {
   agregarFotoProductoLista,
   eliminarFotoProductoLista
 } from '../utils/image';
-import { ROLES, BRAND_LOGO } from '../config/constants';
+import { ROLES, BRAND_LOGO, RIF_EMPRESA_TEALCA, esTealcaEnvioCredito } from '../config/constants';
 import { obtenerEventosStockMovimiento } from '../utils/movimientos';
 
 export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado, db, appId, loggear, dialogs, perfil, onCambiarFechaDespacho, onCargarPorFecha, onImprimirEtiquetas }) {
@@ -1180,7 +1180,18 @@ export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado,
 
                 <div className="lg:col-span-3 flex flex-col justify-start">
                   <div className="font-bold text-slate-800 dark:text-slate-100 text-lg flex items-center gap-2">{p.clienteNombre}</div>
-                  <div className="text-xs font-black tracking-widest uppercase text-sky-600 dark:text-sky-400 mt-2">{p.courier}</div>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                    <span className="text-xs font-black tracking-widest uppercase text-sky-600 dark:text-sky-400">{p.courier}</span>
+                    {esTealcaEnvioCredito(p) ? (
+                      <span className="text-[10px] font-black uppercase bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 px-2 py-0.5 rounded-md">
+                        Envío a Crédito · {RIF_EMPRESA_TEALCA}
+                      </span>
+                    ) : (
+                      <span className={`text-[10px] font-black uppercase px-1.5 py-0.5 rounded border ${p.pagoEnvio === 'PAGADO' ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400 dark:border-emerald-800' : 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-900/30 dark:text-orange-400 dark:border-orange-800'}`}>
+                        {p.pagoEnvio === 'PAGADO' ? 'PAGADO' : 'C.O.D'}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-xs font-semibold text-slate-500 mt-2">Tel: {p.clienteTelefono}</div>
 
                   <div className={`text-[11px] font-bold uppercase tracking-wider mt-3 p-2 rounded-lg inline-block w-auto max-w-full break-words ${esParaManana && vistaDespacho === 'pendientes' ? 'bg-red-100 text-red-700 border border-red-200' : esAtrasado && vistaDespacho === 'pendientes' ? 'bg-amber-100 text-amber-700 border border-amber-200' : 'text-slate-500 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700'}`}>
@@ -1502,9 +1513,14 @@ export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado,
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center flex-wrap gap-2 mt-0.5">
                         <span className="font-bold text-sky-600">#{numeracionDiaria[p.id]}</span>
                         <span>{p.courier || p.tipoDespacho || 'Nacional'}</span>
+                        {esTealcaEnvioCredito(p) && (
+                          <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
+                            Envío a Crédito · {RIF_EMPRESA_TEALCA}
+                          </span>
+                        )}
                         {p.fechaDespacho && <span>· Sale: {p.fechaDespacho}</span>}
                       </div>
                     </div>

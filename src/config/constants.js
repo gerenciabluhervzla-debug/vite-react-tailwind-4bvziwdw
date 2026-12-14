@@ -1,4 +1,19 @@
-export const BRAND_LOGO = "logobluher.png"; 
+export const BRAND_LOGO = "logobluher.png";
+export const RIF_EMPRESA_TEALCA = "J-40687696-8";
+
+/**
+ * Determina si un pedido es un envío nacional por Tealca con modalidad prepagada ("PAGADO").
+ * En ese caso (alianza comercial Tealca) la guía debe salir como "ENVÍO A CRÉDITO" con el RIF de la empresa.
+ * Aplica automáticamente tanto a pedidos nuevos como a los ya montados en Firestore.
+ */
+export function esTealcaEnvioCredito(pedido) {
+  if (!pedido) return false;
+  const tipo = pedido.tipoDespacho || 'Nacional';
+  if (tipo !== 'Nacional') return false;
+  const courierNorm = String(pedido.courier || '').trim().toUpperCase();
+  const pagoNorm = String(pedido.pagoEnvio || '').trim().toUpperCase();
+  return courierNorm.includes('TEALCA') && pagoNorm === 'PAGADO';
+}
 
 export const ROLES = {
   ADMIN: 'Administrador',

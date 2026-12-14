@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { BRAND_LOGO } from '../../config/constants';
+import { BRAND_LOGO, RIF_EMPRESA_TEALCA, esTealcaEnvioCredito } from '../../config/constants';
 
 export default function VistaImpresion({ pedidos, numeracion = {}, mantenerOrden = false }) {
   // 1. ORDEN ASCENDENTE: Los más antiguos primero (o conserva el orden exacto de la selección)
@@ -21,6 +21,7 @@ export default function VistaImpresion({ pedidos, numeracion = {}, mantenerOrden
         const isDelivery = tipoDespacho === 'Delivery';
         const isTienda = tipoDespacho === 'Tienda';
         const isNacional = tipoDespacho === 'Nacional';
+        const isTealcaCredito = esTealcaEnvioCredito(pedido);
         const numeroEtiqueta = numeracion[pedido.id] ?? (index + 1);
 
         return (
@@ -36,7 +37,9 @@ export default function VistaImpresion({ pedidos, numeracion = {}, mantenerOrden
             <div className="flex justify-between items-center border-b-2 border-black pb-1.5 mb-1.5 pl-8">
               {isNacional && (
                  <div className="text-lg font-black uppercase leading-none tracking-tight">
-                    {pedido.courier} - {pedido.pagoEnvio === 'PAGADO' ? 'PAGADO' : 'C.O.D'}
+                    {isTealcaCredito
+                      ? pedido.courier
+                      : `${pedido.courier} - ${pedido.pagoEnvio === 'PAGADO' ? 'PAGADO' : 'C.O.D'}`}
                  </div>
               )}
               {isDelivery && (
@@ -52,6 +55,18 @@ export default function VistaImpresion({ pedidos, numeracion = {}, mantenerOrden
               {/* Logo pequeño a la derecha */}
               <img src={BRAND_LOGO} alt="Bluher" className="h-5 grayscale object-contain ml-auto" />
             </div>
+
+            {/* BANNER ALIADO TEALCA: ENVÍO A CRÉDITO + RIF EN GRANDE */}
+            {isTealcaCredito && (
+              <div className="flex items-center justify-between gap-2 bg-gray-100 border-2 border-black rounded-md px-2 py-1 mb-1.5">
+                <span className="text-xs font-black uppercase tracking-tight leading-none">
+                  ENVÍO A CRÉDITO
+                </span>
+                <span className="text-lg font-black tracking-wide leading-none whitespace-nowrap">
+                  {RIF_EMPRESA_TEALCA}
+                </span>
+              </div>
+            )}
 
             {/* DATOS DEL CLIENTE COMPACTOS */}
             <div className="text-[11px] leading-tight space-y-1">
