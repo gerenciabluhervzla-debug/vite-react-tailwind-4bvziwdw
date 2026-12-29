@@ -1,11 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, setPersistence, browserLocalPersistence } from 'firebase/auth';
-import {
-  getFirestore,
-  initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager
-} from 'firebase/firestore';
+import { getFirestore } from 'firebase/firestore';
 
 let firebaseConfig = { apiKey: "" };
 
@@ -43,15 +38,7 @@ if (isFirebaseConfigured) {
       .then(() => console.log("🔒 Persistencia de sesión anclada correctamente"))
       .catch((error) => console.error("Error al anclar la persistencia:", error));
 
-    try {
-      firestoreInstance = initializeFirestore(appInstance, {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager()
-        })
-      });
-    } catch {
-      firestoreInstance = getFirestore(appInstance);
-    }
+    firestoreInstance = getFirestore(appInstance);
   } catch (error) {
     console.warn("Error inicializando Firebase:", error?.message || error);
   }

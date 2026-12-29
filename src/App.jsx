@@ -68,6 +68,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [signingIn, setSigningIn] = useState(false);
 
   const [pedidos, setPedidos] = useState([]);
   const [catalogo, setCatalogo] = useState(DEFAULT_CATALOGO);
@@ -145,6 +146,10 @@ export default function App() {
       if (currentUser) {
         clearTimeout(timeoutId);
         setUser(currentUser);
+        if (currentUser.isAnonymous) {
+          setUserProfile(null);
+          setAuthLoading(false);
+        }
       } else {
         setUser(null);
         setUserProfile(null);
@@ -177,39 +182,49 @@ export default function App() {
 
     const userRef = doc(db, 'artifacts', appId, 'public', 'data', 'users', user.uid);
     unsubs.push(onSnapshot(userRef, async (snap) => {
-      if (snap.exists()) {
-        const profile = snap.data();
-        setUserProfile(profile);
-        if (isFirstLoad) {
-          isFirstLoad = false;
-          if (!profile.isOnline) {
-            updateDoc(userRef, { isOnline: true });
-            addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'logs'), {
-              accion: 'INICIO_SESION',
-              detalle: 'El usuario inició sesión en el sistema.',
-              usuarioEmail: profile.email,
-              usuarioNombre: profile.nombre,
-              usuarioRol: profile.role,
-              fecha: Date.now()
-            }).catch(() => {});
+      try {
+        if (snap.exists()) {
+          const profile = snap.data();
+          setUserProfile(profile);
+          if (isFirstLoad) {
+            isFirstLoad = false;
+            if (!profile.isOnline) {
+              updateDoc(userRef, { isOnline: true }).catch(() => {});
+              addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'logs'), {
+                accion: 'INICIO_SESION',
+                detalle: 'El usuario inició sesión en el sistema.',
+                usuarioEmail: profile.email,
+                usuarioNombre: profile.nombre,
+                usuarioRol: profile.role,
+                fecha: Date.now()
+              }).catch(() => {});
+            }
           }
+        } else {
+          const newProfile = {
+            uid: user.uid,
+            email: user.email,
+            nombre: user.displayName || 'Usuario',
+            foto: user.photoURL || '',
+            role: 'Pendiente',
+            isApproved: false,
+            isOnline: true,
+            fechaRegistro: Date.now()
+          };
+          await setDoc(userRef, newProfile);
+          setUserProfile(newProfile);
         }
-      } else {
-        const newProfile = {
-          uid: user.uid,
-          email: user.email,
-          nombre: user.displayName || 'Usuario',
-          foto: user.photoURL || '',
-          role: 'Pendiente',
-          isApproved: false,
-          isOnline: true,
-          fechaRegistro: Date.now()
-        };
-        await setDoc(userRef, newProfile);
-        setUserProfile(newProfile);
+      } catch (err) {
+        console.error('Error cargando perfil de usuario:', err);
+      } finally {
+        setAuthLoading(false);
+        setSigningIn(false);
       }
+    }, (err) => {
+      console.error('Error escuchando perfil de usuario:', err);
       setAuthLoading(false);
-    }, () => setAuthLoading(false)));
+      setSigningIn(false);
+    }));
 
     return () => unsubs.forEach(u => u());
   }, [user]);
@@ -393,12 +408,28 @@ export default function App() {
       return;
     }
     try {
-      setAuthLoading(true);
+      setSigningIn(true);
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
       console.error(error);
-      dialogs.alert('Error de conexión al iniciar sesión.');
-      setAuthLoading(false);
+      const code = error?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        // El usuario cerró el popup voluntariamente
+      } else if (code === 'auth/unauthorized-domain') {
+        dialogs.alert(
+          `El dominio "${window.location.hostname}" no está autorizado en Firebase Authentication.\n\nAgrégalo en Firebase Console → Authentication → Settings → Authorized domains para iniciar sesión desde esta URL.`,
+          'Dominio no autorizado'
+        );
+      } else if (code === 'auth/popup-blocked') {
+        dialogs.alert(
+          'Tu navegador bloqueó la ventana de Google. Habilita las ventanas emergentes (pop-ups) para este sitio e intenta nuevamente.',
+          'Ventana bloqueada'
+        );
+      } else {
+        dialogs.alert(`Error de conexión al iniciar sesión (${code || 'desconocido'}).`, 'Error de acceso');
+      }
+    } finally {
+      setSigningIn(false);
     }
   };
 
@@ -657,9 +688,10 @@ export default function App() {
           <button
             type="button"
             onClick={signInGoogle}
-            className="w-full bg-[#001E40] hover:bg-[#003366] dark:bg-[#006398] dark:hover:bg-[#0284C7] text-white font-semibold py-3 px-4 rounded-xl flex items-center justify-center gap-2.5 transition-all shadow-sm mb-3 text-sm"
+            disabled={signingIn}
+            className="w-full bg-[#001E40] hover:bg-[#003366] dark:bg-[#006398] dark:hover:bg-[#0284C7] disabled:opacity-65 text-white font-semibold py-3 px-4 rounded-xl flex items-center justify-center gap-2.5 transition-all shadow-sm mb-3 text-sm"
           >
-            Acceso Empleados (Google)
+            {signingIn ? <><Loader2 size={17} className="animate-spin" /> Conectando con Google...</> : 'Acceso Empleados (Google)'}
           </button>
           <button
             type="button"
