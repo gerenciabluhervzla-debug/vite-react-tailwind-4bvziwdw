@@ -198,43 +198,43 @@ export default function PanelClientes({
     <div className="space-y-6 animate-in fade-in">
        
        {/* PANEL SUPERIOR: ESTADÍSTICAS Y TOP VIP */}
-       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="bg-sky-600 dark:bg-sky-800 text-white p-6 rounded-[2rem] shadow-sm flex flex-col justify-center border-b-4 border-sky-800 dark:border-sky-950 relative overflow-hidden">
+       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="bg-[#003366] dark:bg-[#0B1C30] text-white p-5 rounded-xl border border-[#001E40] dark:border-[#26364A] shadow-card flex flex-col justify-center relative overflow-hidden">
              <div className="relative z-10">
-               <h2 className="text-sm uppercase font-black tracking-widest opacity-80 mb-1 flex items-center gap-2">
-                 <Users size={16}/> Total CRM
+               <h2 className="text-xs uppercase font-semibold tracking-wider text-sky-200 mb-1 flex items-center gap-2">
+                 <Users size={15}/> Total CRM
                </h2>
-               <div className="text-4xl font-black">{clientesBase.length}</div>
-               <p className="text-xs font-medium opacity-80 mt-2">Clientes únicos registrados en el sistema.</p>
+               <div className="font-display font-mono tabular-nums text-4xl font-bold">{clientesBase.length}</div>
+               <p className="text-xs text-sky-200/80 mt-1.5">Clientes únicos registrados en memoria.</p>
              </div>
-             <Users size={100} className="absolute -right-6 -bottom-6 opacity-10"/>
+             <Users size={92} className="absolute -right-5 -bottom-5 opacity-10"/>
           </div>
 
-          <div className="bg-emerald-50 dark:bg-emerald-900/20 p-5 rounded-3xl border border-emerald-100 dark:border-emerald-800 shadow-sm relative">
-             <h3 className="text-xs font-black uppercase text-emerald-700 dark:text-emerald-400 mb-3 flex items-center gap-2"><Trophy size={14}/> Top Volumen de Gasto</h3>
-             <div className="space-y-3">
+          <div className="bg-white dark:bg-[#102034] p-4 rounded-xl border border-[#C3C6D1]/75 dark:border-[#26364A] border-t-2 border-t-[#006C4A] dark:border-t-[#68DBA9] shadow-card">
+             <h3 className="text-xs font-semibold uppercase tracking-wide text-[#006C4A] dark:text-[#68DBA9] mb-3 flex items-center gap-2"><Trophy size={14}/> Top Volumen de Gasto</h3>
+             <div className="space-y-2">
                 {topClientesGasto.map((c, i) => (
-                   <div key={i} className="flex justify-between items-center bg-white dark:bg-slate-800 px-3 py-2 rounded-xl shadow-sm">
+                   <div key={i} className="flex justify-between items-center bg-[#F8F9FF] dark:bg-[#0B1C30] px-3 py-2 rounded-lg border border-[#C3C6D1]/50 dark:border-[#26364A]">
                       <div className="flex items-center gap-2 truncate">
-                         <span className="w-5 h-5 flex items-center justify-center bg-emerald-100 text-emerald-700 rounded-full text-[10px] font-black shrink-0">{i+1}</span>
-                         <span className="text-sm font-bold text-slate-700 dark:text-slate-200 truncate">{c.nombre}</span>
+                         <span className="w-5 h-5 flex items-center justify-center bg-[#D3F9E6] text-[#002114] dark:bg-[#005137] dark:text-[#85F8C4] rounded-full font-mono text-[10px] font-bold shrink-0">{i+1}</span>
+                         <span className="text-xs font-semibold text-[#0B1C30] dark:text-slate-200 truncate">{c.nombre}</span>
                       </div>
-                      <span className="text-sm font-black text-emerald-600 shrink-0">${c.totalGastado.toFixed(2)}</span>
+                      <span className="font-mono tabular-nums text-xs font-bold text-[#006C4A] dark:text-[#68DBA9] shrink-0">${c.totalGastado.toFixed(2)}</span>
                    </div>
                 ))}
              </div>
           </div>
 
-          <div className="bg-amber-50 dark:bg-amber-900/20 p-5 rounded-3xl border border-amber-100 dark:border-amber-800 shadow-sm relative">
-             <h3 className="text-xs font-black uppercase text-amber-700 dark:text-amber-400 mb-3 flex items-center gap-2"><Award size={14}/> Top Recurrencia (Compras)</h3>
-             <div className="space-y-3">
+          <div className="bg-white dark:bg-[#102034] p-4 rounded-xl border border-[#C3C6D1]/75 dark:border-[#26364A] border-t-2 border-t-[#904D00] dark:border-t-[#FFB77D] shadow-card">
+             <h3 className="text-xs font-semibold uppercase tracking-wide text-[#904D00] dark:text-[#FFB77D] mb-3 flex items-center gap-2"><Award size={14}/> Top Recurrencia (Compras)</h3>
+             <div className="space-y-2">
                 {topClientesCompras.map((c, i) => (
-                   <div key={i} className="flex justify-between items-center bg-white dark:bg-slate-800 px-3 py-2 rounded-xl shadow-sm">
+                   <div key={i} className="flex justify-between items-center bg-[#F8F9FF] dark:bg-[#0B1C30] px-3 py-2 rounded-lg border border-[#C3C6D1]/50 dark:border-[#26364A]">
                       <div className="flex items-center gap-2 truncate">
-                         <span className="w-5 h-5 flex items-center justify-center bg-amber-100 text-amber-700 rounded-full text-[10px] font-black shrink-0">{i+1}</span>
-                         <span className="text-sm font-bold text-slate-700 dark:text-slate-200 truncate">{c.nombre}</span>
+                         <span className="w-5 h-5 flex items-center justify-center bg-[#FFDCC3] text-[#2F1500] dark:bg-[#6E3900] dark:text-[#FFDCC3] rounded-full font-mono text-[10px] font-bold shrink-0">{i+1}</span>
+                         <span className="text-xs font-semibold text-[#0B1C30] dark:text-slate-200 truncate">{c.nombre}</span>
                       </div>
-                      <span className="text-xs font-black bg-amber-100 text-amber-700 px-2 py-0.5 rounded-md shrink-0">{c.totalCompras} pedidos</span>
+                      <span className="font-mono tabular-nums text-[11px] font-bold bg-[#FFDCC3] text-[#2F1500] dark:bg-[#6E3900] dark:text-[#FFDCC3] px-2 py-0.5 rounded-full shrink-0">{c.totalCompras} pedidos</span>
                    </div>
                 ))}
              </div>
@@ -242,7 +242,7 @@ export default function PanelClientes({
        </div>
 
        {/* CONTROLES BÚSQUEDA Y ORDEN */}
-       <div className="bg-white dark:bg-slate-800 p-6 rounded-[2rem] shadow-sm border border-slate-200 dark:border-slate-700 transition-colors">
+       <div className="bg-white dark:bg-[#102034] p-4 md:p-5 rounded-xl shadow-card border border-[#C3C6D1]/75 dark:border-[#26364A] transition-colors">
           <div className="flex flex-col xl:flex-row gap-4 justify-between items-stretch xl:items-center">
              <div className="flex flex-col sm:flex-row gap-2.5 w-full xl:w-3/5">
                 <div className="relative flex-1">

@@ -1,7 +1,11 @@
 import { initializeApp } from 'firebase/app';
-// 🔥 Importamos explícitamente setPersistence y browserLocalPersistence
 import { getAuth, GoogleAuthProvider, setPersistence, browserLocalPersistence } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager
+} from 'firebase/firestore';
 
 let firebaseConfig = { apiKey: "" };
 
@@ -22,19 +26,40 @@ try {
   console.warn("No se pudo cargar la configuración de Firebase");
 }
 
-// 🕵️‍♂️ DETECTOR: Nos dirá si Cloudflare borró tus credenciales al compilar
-console.log("Firebase API Key detectada:", firebaseConfig.apiKey ? "✅ SÍ" : "❌ NO (¡Variables de entorno faltantes!)");
+export const isFirebaseConfigured = Boolean(firebaseConfig.apiKey);
 
-export const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+console.log("Firebase API Key detectada:", isFirebaseConfigured ? "✅ SÍ" : "❌ NO (¡Variables de entorno faltantes!)");
 
-// 🔥 TRUCO MAESTRO: Forzamos la persistencia estricta en LocalStorage desde el segundo cero,
-// antes de que cualquier componente de React (como App.jsx) intente preguntar por la sesión.
-setPersistence(auth, browserLocalPersistence)
-  .then(() => console.log("🔒 Persistencia de sesión anclada correctamente"))
-  .catch((error) => console.error("Error al anclar la persistencia:", error));
+let appInstance = null;
+let authInstance = null;
+let firestoreInstance = null;
 
-export const db = getFirestore(app);
+if (isFirebaseConfigured) {
+  try {
+    appInstance = initializeApp(firebaseConfig);
+    authInstance = getAuth(appInstance);
+
+    setPersistence(authInstance, browserLocalPersistence)
+      .then(() => console.log("🔒 Persistencia de sesión anclada correctamente"))
+      .catch((error) => console.error("Error al anclar la persistencia:", error));
+
+    try {
+      firestoreInstance = initializeFirestore(appInstance, {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager()
+        })
+      });
+    } catch {
+      firestoreInstance = getFirestore(appInstance);
+    }
+  } catch (error) {
+    console.warn("Error inicializando Firebase:", error?.message || error);
+  }
+}
+
+export const app = appInstance;
+export const auth = authInstance;
+export const db = firestoreInstance;
 export const googleProvider = new GoogleAuthProvider();
 
 export const appId = typeof __app_id !== 'undefined' ? __app_id : (import.meta.env.VITE_FIREBASE_APP_ID || 'app-bluher-official');

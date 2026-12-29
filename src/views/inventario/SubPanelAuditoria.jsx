@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { CheckCircle, AlertTriangle, MessageSquare, CalendarDays, FileOutput, Download, ShieldCheck, Eye, Package, Store } from 'lucide-react';
-import { collection, query, orderBy, onSnapshot, updateDoc, doc } from 'firebase/firestore';
+import { collection, query, orderBy, limit, onSnapshot, updateDoc, doc } from 'firebase/firestore';
 import { BRAND_LOGO } from '../../config/constants';
 
 export default function SubPanelAuditoria({ db, appId, dialogs, loggear, perfil }) {
@@ -8,9 +8,9 @@ export default function SubPanelAuditoria({ db, appId, dialogs, loggear, perfil 
    const esAuditor = ['Auditoría', 'Administrador', 'Admin'].includes(perfil?.role);
    
    useEffect(() => {
-      // Escuchar ambas colecciones simultáneamente
-      const qInv = query(collection(db, 'artifacts', appId, 'public', 'data', 'cierres_inventario'), orderBy('timestamp', 'desc'));
-      const qRec = query(collection(db, 'artifacts', appId, 'public', 'data', 'cierres_recepcion'), orderBy('timestamp', 'desc'));
+      // Escuchar ambas colecciones acotadas a los últimos 90 cierres cada una
+      const qInv = query(collection(db, 'artifacts', appId, 'public', 'data', 'cierres_inventario'), orderBy('timestamp', 'desc'), limit(90));
+      const qRec = query(collection(db, 'artifacts', appId, 'public', 'data', 'cierres_recepcion'), orderBy('timestamp', 'desc'), limit(90));
       
       let invData = [];
       let recData = [];

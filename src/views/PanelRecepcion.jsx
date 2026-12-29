@@ -1,6 +1,6 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { Store, Bike, Package, Printer, Camera, CheckCircle, Search, Loader2, ClipboardCheck, ShieldCheck, CheckSquare, Save, FileSpreadsheet, Download, FileOutput, AlertTriangle, MessageSquare, Eye, X, Plus, ArrowUpDown } from 'lucide-react';
-import { updateDoc, doc, addDoc, collection, getDocs, query, orderBy, onSnapshot, setDoc, deleteField } from 'firebase/firestore';
+import { updateDoc, doc, addDoc, collection, getDocs, query, orderBy, limit, onSnapshot, setDoc, deleteField } from 'firebase/firestore';
 import { URL_GOOGLE_SCRIPT } from '../config/firebase';
 import {
   compressImage,
@@ -15,9 +15,10 @@ import {
   calcularNumeracionDiaria,
   ddmmyyyyToIso
 } from '../utils/numeracion';
-import ModalOrdenarEntregas from '../components/modals/ModalOrdenarEntregas';
 
-export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, perfil, db, appId, loggear, dialogs }) {
+const ModalOrdenarEntregas = lazy(() => import('../components/modals/ModalOrdenarEntregas'));
+
+export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, movimientosCompartidos, perfil, db, appId, loggear, dialogs }) {
   const getHoyISO = () => {
     const d = new Date(new Date().toLocaleString("en-US", {timeZone: "America/Caracas"}));
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -41,7 +42,8 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
   const [conteoActivo, setConteoActivo] = useState(false);
   const [conteoFisico, setConteoFisico] = useState({});
   const [notasConteo, setNotasConteo] = useState({});
-  const [movimientos, setMovimientos] = useState([]);
+  const [movimientosLocales, setMovimientosLocales] = useState([]);
+  const movimientos = movimientosCompartidos !== undefined ? movimientosCompartidos : movimientosLocales;
   
   // Selector de fecha para el cierre de inventario retroactivo
   const [fechaCierreElegida, setFechaCierreElegida] = useState(getHoyISO());
@@ -63,12 +65,17 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
     return url;
   };
 
-  // Cargar movimientos en tiempo real para el cálculo de Inventario
+  // Reutiliza movimientosCompartidos desde App.jsx; solo abre listener acotado si no viene inyectado
   useEffect(() => {
-    const qMovs = query(collection(db, 'artifacts', appId, 'public', 'data', 'movimientos'));
-    const unsubMovs = onSnapshot(qMovs, (snap) => setMovimientos(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
+    if (movimientosCompartidos !== undefined) return;
+    const qMovs = query(
+      collection(db, 'artifacts', appId, 'public', 'data', 'movimientos'),
+      orderBy('fechaCreacion', 'desc'),
+      limit(250)
+    );
+    const unsubMovs = onSnapshot(qMovs, (snap) => setMovimientosLocales(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
     return () => unsubMovs();
-  }, [db, appId]);
+  }, [db, appId, movimientosCompartidos === undefined]);
 
   // =========================================================================
   // KARDEX PARAMETRIZADO — CORREGIDO
@@ -358,7 +365,7 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
   const cargarCierres = async () => {
     setCargandoCierres(true);
     try {
-        const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'cierres_recepcion'), orderBy('timestamp', 'desc'));
+        const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'cierres_recepcion'), orderBy('timestamp', 'desc'), limit(90));
         const snap = await getDocs(q);
         setCierresGuardados(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     } catch (e) { console.error("Error cargando cierres:", e); } 
@@ -736,11 +743,11 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
   };
 
   return (
-    <div className="bg-white dark:bg-slate-800 p-6 rounded-[2rem] shadow-sm border border-slate-200 dark:border-slate-700 transition-colors animate-in fade-in">
+    <div className="bg-white dark:bg-[#102034] p-4 md:p-6 rounded-xl shadow-card border border-[#C3C6D1]/75 dark:border-[#26364A] transition-colors animate-in fade-in">
        
-       <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-6 gap-4 border-b border-slate-100 dark:border-slate-700 pb-5">
+       <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-5 gap-3 border-b border-[#C3C6D1]/70 dark:border-[#26364A] pb-4">
          <div>
-            <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2.5"><Package className="text-purple-600" /> Recepción Bluher</h2>
+            <h2 className="font-display text-lg md:text-xl font-bold text-[#0B1C30] dark:text-white flex items-center gap-2"><Package size={20} className="text-[#006398] dark:text-[#93CCFF]" /> Recepción (Tienda y Delivery)</h2>
          </div>
          <div className="flex flex-wrap items-center gap-2">
            {puedeReordenar && (
@@ -751,13 +758,13 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
                  fechaIso: fechaFiltro || getHoyISO(),
                  pedidoId: null
                })}
-               className="px-3.5 py-2 text-xs font-black rounded-xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-900/30 dark:hover:bg-purple-900/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 flex items-center gap-1.5 transition-colors shadow-sm"
+               className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#006398] hover:bg-[#004F7A] text-white flex items-center gap-1.5 transition-colors shadow-sm"
                title="Ajustar número y orden real de entregas Tienda / Delivery"
              >
                <ArrowUpDown size={14} /> Ordenar Entregas
              </button>
            )}
-           <div className="flex flex-wrap gap-1.5 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl">
+           <div className="flex flex-wrap gap-1 bg-[#EFF4FF] dark:bg-[#0B1C30] p-1 rounded-lg border border-[#C3C6D1]/70 dark:border-[#26364A]">
              {[
                 { id: 'pendientes', label: 'Todos Pendientes' },
                 { id: 'retiros', label: 'Por Retirar' },
@@ -767,8 +774,9 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
              ].map(v => (
                 <button 
                    key={v.id} 
+                   type="button"
                    onClick={()=>setVista(v.id)} 
-                   className={`px-3 py-2 text-xs font-bold rounded-lg transition-all ${vista===v.id ? 'bg-white dark:bg-slate-700 shadow text-purple-700 dark:text-purple-400':'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}
+                   className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${vista===v.id ? 'bg-[#001E40] dark:bg-[#006398] text-white shadow-sm':'text-[#43474F] dark:text-slate-300 hover:text-[#0B1C30] dark:hover:text-white'}`}
                 >
                    {v.label}
                 </button>
@@ -1143,20 +1151,22 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
 
        {/* MODAL REORDENAR ENTREGAS (ADMIN Y ADMINISTRACIÓN) */}
        {puedeReordenar && modalOrdenEntregas && (
-         <ModalOrdenarEntregas
-           isOpen={Boolean(modalOrdenEntregas)}
-           onClose={() => setModalOrdenEntregas(null)}
-           pedidos={pedidos}
-           fechaInicialIso={modalOrdenEntregas.fechaIso}
-           tipoInicial={modalOrdenEntregas.tipo}
-           pedidoDestacadoId={modalOrdenEntregas.pedidoId}
-           incluirPendientesInicial={false}
-           db={db}
-           appId={appId}
-           perfil={perfil}
-           loggear={loggear}
-           dialogs={dialogs}
-         />
+         <Suspense fallback={null}>
+           <ModalOrdenarEntregas
+             isOpen={Boolean(modalOrdenEntregas)}
+             onClose={() => setModalOrdenEntregas(null)}
+             pedidos={pedidos}
+             fechaInicialIso={modalOrdenEntregas.fechaIso}
+             tipoInicial={modalOrdenEntregas.tipo}
+             pedidoDestacadoId={modalOrdenEntregas.pedidoId}
+             incluirPendientesInicial={false}
+             db={db}
+             appId={appId}
+             perfil={perfil}
+             loggear={loggear}
+             dialogs={dialogs}
+           />
+         </Suspense>
        )}
 
        {/* MODAL PARA PREVISUALIZACIÓN DE IMÁGENES COMPLETA */}

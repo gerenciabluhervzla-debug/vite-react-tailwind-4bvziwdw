@@ -46,9 +46,13 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
   const verTotalInventario = rol === ROLES.ADMIN;
   const verDinero = true; 
 
-  // --- LECTURA DE INGRESOS DE CAJA (CONSIGNACIONES) ---
+  // --- LECTURA DE INGRESOS DE CAJA (CONSIGNACIONES) ACOTADA ---
   useEffect(() => {
-    const ref = collection(db, 'artifacts', appId, 'public', 'data', 'ingresos_caja');
+    const ref = query(
+      collection(db, 'artifacts', appId, 'public', 'data', 'ingresos_caja'),
+      orderBy('fecha', 'desc'),
+      limit(250)
+    );
     const unsub = onSnapshot(ref, (snap) => {
         setAbonosCaja(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     }, (e) => console.warn("Error cargando abonos:", e));
@@ -563,39 +567,55 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
   );
 
   return (
-    <div className="space-y-8 animate-in fade-in">
-      <div className="bg-white dark:bg-slate-800 p-6 md:p-8 rounded-[2rem] border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col gap-6 transition-colors">
+    <div className="space-y-6 animate-in fade-in">
+      <div className="bg-white dark:bg-[#102034] p-4 md:p-6 rounded-xl border border-[#C3C6D1]/75 dark:border-[#26364A] shadow-card flex flex-col gap-5 transition-colors">
         
-        <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6">
+        <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
           <div>
-            <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2"><CalendarDays className="text-sky-600"/> Período del Reporte</h2>
-            <p className="text-xs font-medium text-slate-500">Las métricas se recalcularán basadas en las fechas de despacho seleccionadas.</p>
+            <h2 className="font-display text-lg md:text-xl font-bold text-[#0B1C30] dark:text-white flex items-center gap-2"><CalendarDays size={20} className="text-[#006398] dark:text-[#93CCFF]"/> Período del Reporte</h2>
+            <p className="text-xs text-[#43474F] dark:text-slate-400 mt-0.5">Las métricas se calculan según las fechas de despacho y canales validados.</p>
           </div>
           
-          <div className="flex flex-col sm:flex-row gap-4 w-full xl:w-auto items-start sm:items-center">
-            <div className="flex overflow-x-auto scrollbar-hide gap-2 bg-slate-100 dark:bg-slate-900 p-1.5 rounded-xl border border-slate-200 dark:border-slate-800 w-full sm:w-max">
-              <button onClick={()=>setRangoRango('hoy')} className={`px-5 py-2.5 text-xs font-bold rounded-lg whitespace-nowrap transition-all ${rangoRango === 'hoy' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Hoy</button>
-              <button onClick={()=>setRangoRango('mes')} className={`px-5 py-2.5 text-xs font-bold rounded-lg whitespace-nowrap transition-all ${rangoRango === 'mes' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Mes Actual</button>
-              <button onClick={()=>setRangoRango('año')} className={`px-5 py-2.5 text-xs font-bold rounded-lg whitespace-nowrap transition-all ${rangoRango === 'año' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Este Año</button>
-              <button onClick={()=>setRangoRango('todo')} className={`px-5 py-2.5 text-xs font-bold rounded-lg whitespace-nowrap transition-all ${rangoRango === 'todo' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Histórico Total</button>
-              <button onClick={()=>setRangoRango('custom')} className={`px-5 py-2.5 text-xs font-bold rounded-lg whitespace-nowrap transition-all ${rangoRango === 'custom' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Personalizado</button>
+          <div className="flex flex-col sm:flex-row gap-3 w-full xl:w-auto items-start sm:items-center">
+            <div className="flex overflow-x-auto gap-1 bg-[#EFF4FF] dark:bg-[#0B1C30] p-1 rounded-lg border border-[#C3C6D1]/70 dark:border-[#26364A] w-full sm:w-max">
+              {[
+                { id: 'hoy', label: 'Hoy' },
+                { id: 'mes', label: 'Mes Actual' },
+                { id: 'año', label: 'Este Año' },
+                { id: 'todo', label: 'Histórico' },
+                { id: 'custom', label: 'Personalizado' }
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setRangoRango(opt.id)}
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
+                    rangoRango === opt.id
+                      ? 'bg-[#001E40] dark:bg-[#006398] text-white shadow-sm'
+                      : 'text-[#43474F] dark:text-slate-300 hover:text-[#0B1C30] dark:hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
             
             {verDinero && (
               <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto shrink-0">
                 <button
+                  type="button"
                   onClick={() => setMostrarArchivoMensual((prev) => !prev)}
-                  className={`font-bold py-3 px-5 rounded-xl flex items-center justify-center gap-2 text-xs shadow-sm transition-colors w-full sm:w-auto shrink-0 border ${
+                  className={`font-semibold py-2 px-3.5 rounded-lg flex items-center justify-center gap-1.5 text-xs transition-colors w-full sm:w-auto shrink-0 border ${
                     mostrarArchivoMensual
-                      ? 'bg-indigo-600 text-white border-indigo-600'
-                      : 'bg-indigo-50 dark:bg-indigo-900/30 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                      ? 'bg-[#006398] text-white border-[#006398]'
+                      : 'bg-white dark:bg-[#0B1C30] hover:bg-[#EFF4FF] dark:hover:bg-[#1B2B3F] text-[#003366] dark:text-[#93CCFF] border-[#C3C6D1] dark:border-[#26364A]'
                   }`}
                 >
-                  <History size={16} /> PDF Meses Anteriores
+                  <History size={15} /> PDF Meses Anteriores
                 </button>
 
-                <button onClick={imprimirPDFVentas} className="bg-sky-600 hover:bg-sky-700 text-white font-bold py-3 px-6 rounded-xl flex items-center justify-center gap-2 text-xs shadow-md transition-colors w-full sm:w-auto shrink-0">
-                  <FileOutput size={16}/> Exportar PDF
+                <button type="button" onClick={imprimirPDFVentas} className="bg-[#001E40] hover:bg-[#003366] dark:bg-[#006398] dark:hover:bg-[#0284C7] text-white font-semibold py-2 px-4 rounded-lg flex items-center justify-center gap-1.5 text-xs shadow-sm transition-colors w-full sm:w-auto shrink-0">
+                  <FileOutput size={15}/> Exportar PDF
                 </button>
               </div>
             )}
@@ -755,48 +775,89 @@ export default function PanelReportes({ pedidos, catalogo, stock, perfil }) {
         )}
       </div>
 
-      {/* METRICAS PRINCIPALES */}
+      {/* METRICAS PRINCIPALES — Dirección A con tabular-nums */}
       {verDinero && (
-         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="bg-slate-900 text-white p-6 rounded-[2rem] shadow-xl flex flex-col justify-center transition-transform hover:scale-105 border-b-4 border-slate-950 relative overflow-hidden">
+         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="bg-[#001E40] dark:bg-[#0B1C30] text-white p-5 rounded-xl border border-[#003366] dark:border-[#26364A] shadow-card flex flex-col justify-center relative overflow-hidden">
                <div className="relative z-10">
-                 <div className="text-[10px] uppercase font-black tracking-widest text-slate-400 mb-1">Total General Bruto ($)</div>
-                 <div className="text-3xl lg:text-4xl font-black">${metricas.totalBrutoGeneralUsd.toFixed(2)}</div>
+                 <div className="text-[11px] uppercase font-semibold tracking-wider text-sky-200/80 mb-1">Total General Bruto (USD)</div>
+                 <div className="font-display font-mono tabular-nums text-3xl font-bold">${metricas.totalBrutoGeneralUsd.toFixed(2)}</div>
                  {(metricas.totalRecargoTdcUsd > 0 || metricas.totalSobrantesUsd > 0 || metricas.totalFaltantesUsd > 0) && (
-                   <div className="text-[10px] font-bold mt-2 pt-2 border-t border-slate-700/80 text-slate-300 flex flex-wrap gap-x-2 gap-y-0.5">
-                     {metricas.totalRecargoTdcUsd > 0 && <span className="text-orange-300">TDC +15%: +${metricas.totalRecargoTdcUsd.toFixed(2)}</span>}
-                     {metricas.totalSobrantesUsd > 0 && <span className="text-purple-300">Sob: +${metricas.totalSobrantesUsd.toFixed(2)}</span>}
-                     {metricas.totalFaltantesUsd > 0 && <span className="text-red-300">Falt: -${metricas.totalFaltantesUsd.toFixed(2)}</span>}
+                   <div className="text-[11px] font-mono tabular-nums font-medium mt-2.5 pt-2 border-t border-white/15 text-sky-100 flex flex-wrap gap-x-3 gap-y-0.5">
+                     {metricas.totalRecargoTdcUsd > 0 && <span className="text-[#FFB77D]">TDC +15%: +${metricas.totalRecargoTdcUsd.toFixed(2)}</span>}
+                     {metricas.totalSobrantesUsd > 0 && <span className="text-[#68DBA9]">Sob: +${metricas.totalSobrantesUsd.toFixed(2)}</span>}
+                     {metricas.totalFaltantesUsd > 0 && <span className="text-[#FFB4AB]">Falt: -${metricas.totalFaltantesUsd.toFixed(2)}</span>}
                    </div>
                  )}
                </div>
-               <DollarSign size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
+               <DollarSign size={72} className="absolute -right-3 -bottom-3 opacity-10"/>
             </div>
 
-            <div className="bg-orange-600 text-white p-6 rounded-[2rem] shadow-xl flex flex-col justify-center transition-transform hover:scale-105 border-b-4 border-orange-800 relative overflow-hidden">
+            <div className="bg-white dark:bg-[#102034] p-5 rounded-xl border border-[#C3C6D1]/75 dark:border-[#26364A] border-t-2 border-t-[#904D00] dark:border-t-[#FFB77D] shadow-card flex flex-col justify-center relative overflow-hidden">
                <div className="relative z-10">
-                 <div className="text-[10px] uppercase font-black tracking-widest opacity-80 text-orange-200 mb-1">Recaudado por Envíos/Delivery ($)</div>
-                 <div className="text-3xl lg:text-4xl font-black">${metricas.totalCobroEnviosUsd.toFixed(2)}</div>
-                 <div className="text-[11px] font-bold mt-2 pt-2 border-t border-orange-500/50 flex flex-col gap-0.5 opacity-90">
-                    <div>Deliverys: ${metricas.totalDeliveryCobroUsd.toFixed(2)}</div>
-                    <div>Envíos Pagos Nac: ${metricas.totalEnviosNacionalesCobroUsd.toFixed(2)}</div>
+                 <div className="text-[11px] uppercase font-semibold tracking-wider text-[#904D00] dark:text-[#FFB77D] mb-1">Recaudado Envíos / Delivery</div>
+                 <div className="font-display font-mono tabular-nums text-3xl font-bold text-[#0B1C30] dark:text-white">${metricas.totalCobroEnviosUsd.toFixed(2)}</div>
+                 <div className="text-xs font-mono tabular-nums mt-2 pt-2 border-t border-[#C3C6D1]/50 dark:border-[#26364A] text-[#43474F] dark:text-slate-300 flex flex-wrap gap-x-3 gap-y-0.5">
+                    <span>Deliverys: ${metricas.totalDeliveryCobroUsd.toFixed(2)}</span>
+                    <span>Envíos Nac: ${metricas.totalEnviosNacionalesCobroUsd.toFixed(2)}</span>
                  </div>
                </div>
-               <Truck size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
+               <Truck size={64} className="absolute -right-2 -bottom-2 opacity-[0.06]"/>
             </div>
             
-            <div className="bg-emerald-600 text-white p-6 rounded-[2rem] shadow-xl flex flex-col justify-center transition-transform hover:scale-105 border-b-4 border-emerald-800 relative overflow-hidden">
+            <div className="bg-white dark:bg-[#102034] p-5 rounded-xl border border-[#C3C6D1]/75 dark:border-[#26364A] border-t-2 border-t-[#006C4A] dark:border-t-[#68DBA9] shadow-card flex flex-col justify-center relative overflow-hidden">
                <div className="relative z-10">
-                 <div className="text-[10px] uppercase font-black tracking-widest opacity-80 text-emerald-200 mb-1">Ventas Netas (Solo Productos) ($)</div>
-                 <div className="text-3xl lg:text-4xl font-black">${metricas.totalNetoProductosUsd.toFixed(2)}</div>
-                 <div className="text-[10px] font-bold mt-2 pt-2 border-t border-emerald-500/50 text-emerald-100/90">
+                 <div className="text-[11px] uppercase font-semibold tracking-wider text-[#006C4A] dark:text-[#68DBA9] mb-1">Ventas Netas (Solo Productos)</div>
+                 <div className="font-display font-mono tabular-nums text-3xl font-bold text-[#0B1C30] dark:text-white">${metricas.totalNetoProductosUsd.toFixed(2)}</div>
+                 <div className="text-xs mt-2 pt-2 border-t border-[#C3C6D1]/50 dark:border-[#26364A] text-[#43474F] dark:text-slate-400">
                    Solo mercancía (sin envíos, recargo TDC ni diferencias)
                  </div>
                </div>
-               <TrendingUp size={80} className="absolute -right-4 -bottom-4 opacity-10"/>
+               <TrendingUp size={64} className="absolute -right-2 -bottom-2 opacity-[0.06]"/>
             </div>
          </div>
       )}
+
+      {/* DISTRIBUCIÓN VISUAL DE INGRESOS POR MÉTODO DE PAGO */}
+      {verDinero && (() => {
+        const canales = [
+          { nombre: 'Zelle', monto: metricas.ventasZelle || 0, color: 'bg-[#003366] dark:bg-[#93CCFF]' },
+          { nombre: 'Transferencia / Pago Móvil', monto: metricas.transfPagoMovilUsd || 0, color: 'bg-[#006398] dark:bg-[#5BB8FE]' },
+          { nombre: 'Binance (USDT)', monto: metricas.ventasBinance || 0, color: 'bg-[#006C4A] dark:bg-[#68DBA9]' },
+          { nombre: 'Divisas Efectivo (Neto)', monto: Math.max(0, (metricas.totalEfectivoTienda || 0) - (metricas.totalVueltosDados || 0)), color: 'bg-[#0284C7] dark:bg-[#38BDF8]' },
+          { nombre: 'Punto de Venta / TDC (+15%)', monto: metricas.totalPuntosTDCUsd || 0, color: 'bg-[#732EE4] dark:bg-[#D2BBFF]' }
+        ].sort((a, b) => b.monto - a.monto);
+        const totalCanales = canales.reduce((acc, c) => acc + c.monto, 0);
+        if (totalCanales <= 0) return null;
+        return (
+          <div className="bg-white dark:bg-[#102034] p-5 rounded-xl border border-[#C3C6D1]/75 dark:border-[#26364A] shadow-card">
+            <div className="flex items-center justify-between gap-2 mb-4 pb-2.5 border-b border-[#C3C6D1]/50 dark:border-[#26364A]">
+              <h3 className="font-display font-bold text-sm text-[#0B1C30] dark:text-white">Ingresos por Método de Pago</h3>
+              <span className="font-mono tabular-nums text-xs font-semibold text-[#43474F] dark:text-slate-400">
+                100% = ${totalCanales.toFixed(2)}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3">
+              {canales.map((c) => {
+                const pct = totalCanales > 0 ? (c.monto / totalCanales) * 100 : 0;
+                return (
+                  <div key={c.nombre} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-[#0B1C30] dark:text-slate-200 truncate">{c.nombre}</span>
+                      <span className="font-mono tabular-nums font-semibold text-[#0B1C30] dark:text-white shrink-0">
+                        ${c.monto.toFixed(2)} <span className="text-[#43474F] dark:text-slate-400 font-normal">({pct.toFixed(1)}%)</span>
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-[#EFF4FF] dark:bg-[#0B1C30] overflow-hidden">
+                      <div className={`h-full rounded-full transition-all duration-300 ${c.color}`} style={{ width: `${Math.min(100, Math.max(pct > 0 ? 2 : 0, pct))}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* TRES CAMPOS: SEGMENTACIÓN DE VENTAS */}
       {verDinero && (

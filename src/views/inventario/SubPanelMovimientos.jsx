@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import {
   PlusCircle,
   ArrowRightLeft,
@@ -35,18 +35,10 @@ import {
   orderBy,
   limit
 } from 'firebase/firestore';
-import ModalCrearMovimiento from './ModalCrearMovimiento';
-import ModalEditarMovimiento from './ModalEditarMovimiento';
 import { ROLES, BRAND_LOGO } from '../../config/constants';
 import { URL_GOOGLE_SCRIPT } from '../../config/firebase';
 import { compressImage } from '../../utils/image';
 import { normalizeSearchText } from '../../utils/cotizacion';
-import {
-  generarHtmlExcelMovimientos,
-  generarHtmlPdfMovimientos,
-  descargarArchivoExcel,
-  abrirVentanaPdf
-} from '../../utils/movimientosExport';
 import {
   MOVIMIENTOS_POR_PAGINA,
   getMetaMovimiento,
@@ -56,6 +48,9 @@ import {
   describirReversionStock,
   calcularFaltantesFactura
 } from '../../utils/movimientos';
+
+const ModalCrearMovimiento = lazy(() => import('./ModalCrearMovimiento'));
+const ModalEditarMovimiento = lazy(() => import('./ModalEditarMovimiento'));
 
 function getCaracasDateISO(offsetDias = 0) {
   const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Caracas' }));
@@ -241,11 +236,12 @@ export default function SubPanelMovimientos({
     };
   }, [movimientosFiltrados]);
 
-  const exportarExcelMovimientos = () => {
+  const exportarExcelMovimientos = async () => {
     if (movimientosFiltrados.length === 0) {
       return dialogs?.alert?.('No hay movimientos en el rango/filtro actual para exportar.', 'Sin Datos');
     }
     try {
+      const { generarHtmlExcelMovimientos, descargarArchivoExcel } = await import('../../utils/movimientosExport');
       const html = generarHtmlExcelMovimientos({
         movimientos: movimientosFiltrados,
         resumen: resumenKPIs,
@@ -264,11 +260,12 @@ export default function SubPanelMovimientos({
     }
   };
 
-  const exportarPdfMovimientos = () => {
+  const exportarPdfMovimientos = async () => {
     if (movimientosFiltrados.length === 0) {
       return dialogs?.alert?.('No hay movimientos en el rango/filtro actual para exportar.', 'Sin Datos');
     }
     try {
+      const { generarHtmlPdfMovimientos, abrirVentanaPdf } = await import('../../utils/movimientosExport');
       const html = generarHtmlPdfMovimientos({
         movimientos: movimientosFiltrados,
         resumen: resumenKPIs,
@@ -1275,33 +1272,37 @@ export default function SubPanelMovimientos({
 
       {/* MODAL CREAR MOVIMIENTO */}
       {modalCrear && (
-        <ModalCrearMovimiento
-          tipo={modalCrear.tipo}
-          direccionTransferencia={modalCrear.direccionTransferencia}
-          catalogo={catalogo}
-          stock={stock}
-          db={db}
-          appId={appId}
-          loggear={loggear}
-          perfil={perfil}
-          dialogs={dialogs}
-          onClose={() => setModalCrear(null)}
-        />
+        <Suspense fallback={null}>
+          <ModalCrearMovimiento
+            tipo={modalCrear.tipo}
+            direccionTransferencia={modalCrear.direccionTransferencia}
+            catalogo={catalogo}
+            stock={stock}
+            db={db}
+            appId={appId}
+            loggear={loggear}
+            perfil={perfil}
+            dialogs={dialogs}
+            onClose={() => setModalCrear(null)}
+          />
+        </Suspense>
       )}
 
       {/* MODAL EDITAR / CORREGIR MOVIMIENTO */}
       {movimientoAEditar && (
-        <ModalEditarMovimiento
-          movimiento={movimientoAEditar}
-          catalogo={catalogo}
-          db={db}
-          appId={appId}
-          loggear={loggear}
-          perfil={perfil}
-          dialogs={dialogs}
-          onClose={() => setMovimientoAEditar(null)}
-          onUpdated={actualizarMovimientoLocal}
-        />
+        <Suspense fallback={null}>
+          <ModalEditarMovimiento
+            movimiento={movimientoAEditar}
+            catalogo={catalogo}
+            db={db}
+            appId={appId}
+            loggear={loggear}
+            perfil={perfil}
+            dialogs={dialogs}
+            onClose={() => setMovimientoAEditar(null)}
+            onUpdated={actualizarMovimientoLocal}
+          />
+        </Suspense>
       )}
 
       {/* MODAL COMPLETAR FALTANTE DE FACTURA */}
