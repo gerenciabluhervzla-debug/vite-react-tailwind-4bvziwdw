@@ -12,6 +12,7 @@ import { ROLES, RIF_EMPRESA_TEALCA, esTealcaEnvioCredito } from '../config/const
 import { limpiarCampoContacto } from '../utils/clientes';
 import { eliminarBorradorCotizacion } from '../utils/cotizacionStorage';
 import { analizarPagoPedido, tieneDesglosePagos } from '../utils/pagos';
+import { calcularNumeracionDiaria, normalizarTipoDespacho } from '../utils/numeracion';
 
 export default function PanelVentas({
   perfil, pedidos, catalogo, stock, config, zonasDelivery = DEFAULT_ZONAS_DELIVERY, db, appId, loggear, dialogs, cambiarEstadoPedido,
@@ -148,21 +149,9 @@ export default function PanelVentas({
   }, [pedidos]);
 
   const numeracionDiaria = useMemo(() => {
-    const map = {};
-    const agrupados = {};
-    pedidos.forEach(p => {
-      const fecha = p.fechaDespacho || 'Sin Fecha';
-      const tipo = p.tipoDespacho || 'Nacional';
-      const key = `${fecha}_${tipo}`;
-
-      if (!agrupados[key]) agrupados[key] = [];
-      agrupados[key].push(p);
-    });
-    Object.keys(agrupados).forEach(key => {
-      agrupados[key].sort((a, b) => a.fechaCreacion - b.fechaCreacion);
-      agrupados[key].forEach((p, index) => { map[p.id] = index + 1; });
-    });
-    return map;
+    const validadosMap = calcularNumeracionDiaria(pedidos, { incluirPendientes: false });
+    const conPendientesMap = calcularNumeracionDiaria(pedidos, { incluirPendientes: true });
+    return { ...conPendientesMap, ...validadosMap };
   }, [pedidos]);
 
   const pedidosHistorialOrganizados = useMemo(() => {
@@ -1370,8 +1359,16 @@ export default function PanelVentas({
                 <div className="p-10 text-center text-slate-400 italic font-bold">No hay ventas que coincidan con la búsqueda.</div>
               ) : (
                 ['Nacional', 'Delivery', 'Tienda'].map(tipo => {
-                  const pedidosGrupo = pedidosHistorialOrganizados.filter(p => (p.tipoDespacho || 'Nacional') === tipo);
+                  let pedidosGrupo = pedidosHistorialOrganizados.filter(p => normalizarTipoDespacho(p.tipoDespacho) === tipo);
                   if (pedidosGrupo.length === 0) return null;
+                  if (fechaHistorial && ['Delivery', 'Tienda'].includes(tipo)) {
+                    pedidosGrupo = [...pedidosGrupo].sort((a, b) => {
+                      const numA = numeracionDiaria[a.id] ?? 999999;
+                      const numB = numeracionDiaria[b.id] ?? 999999;
+                      if (numA !== numB) return numA - numB;
+                      return (a.fechaCreacion || 0) - (b.fechaCreacion || 0);
+                    });
+                  }
 
                   return (
                     <React.Fragment key={tipo}>

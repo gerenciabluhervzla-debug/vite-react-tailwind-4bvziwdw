@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Store, Bike, Package, Printer, Camera, CheckCircle, Search, Loader2, ClipboardCheck, ShieldCheck, CheckSquare, Save, FileSpreadsheet, Download, FileOutput, AlertTriangle, MessageSquare, Eye, X, Plus } from 'lucide-react';
+import { Store, Bike, Package, Printer, Camera, CheckCircle, Search, Loader2, ClipboardCheck, ShieldCheck, CheckSquare, Save, FileSpreadsheet, Download, FileOutput, AlertTriangle, MessageSquare, Eye, X, Plus, ArrowUpDown } from 'lucide-react';
 import { updateDoc, doc, addDoc, collection, getDocs, query, orderBy, onSnapshot, setDoc, deleteField } from 'firebase/firestore';
 import { URL_GOOGLE_SCRIPT } from '../config/firebase';
 import {
@@ -10,6 +10,12 @@ import {
 } from '../utils/image';
 import { BRAND_LOGO, ROLES } from '../config/constants';
 import { obtenerEventosStockMovimiento } from '../utils/movimientos';
+import {
+  normalizarTipoDespacho,
+  calcularNumeracionDiaria,
+  ddmmyyyyToIso
+} from '../utils/numeracion';
+import ModalOrdenarEntregas from '../components/modals/ModalOrdenarEntregas';
 
 export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, perfil, db, appId, loggear, dialogs }) {
   const getHoyISO = () => {
@@ -18,6 +24,7 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
   };
 
   const esAuditor = [ROLES.AUDITORIA, ROLES.ADMIN].includes(perfil?.role);
+  const puedeReordenar = [ROLES.ADMIN, ROLES.ADMINISTRACION].includes(perfil?.role);
 
   const [busqueda, setBusqueda] = useState('');
   const [fechaFiltro, setFechaFiltro] = useState(getHoyISO());
@@ -26,6 +33,7 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
   const [vista, setVista] = useState('pendientes'); 
   const [previewImage, setPreviewImage] = useState(null);
   const [modalSinFoto, setModalSinFoto] = useState(null); // { pedido, motivo, guardando }
+  const [modalOrdenEntregas, setModalOrdenEntregas] = useState(null); // { tipo, fechaIso, pedidoId }
   
   // Estados para Auditoría y Conteo Físico
   const [cierresGuardados, setCierresGuardados] = useState([]);
@@ -180,34 +188,21 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
 
   const pedidosRecepcionBase = useMemo(() => {
      return pedidos.filter(p => 
-        ['Tienda', 'Delivery'].includes(p.tipoDespacho) && !p.esPublico && !['Anulado', 'Rechazado', 'Pendiente'].includes(p.status)
+        ['Tienda', 'Delivery'].includes(normalizarTipoDespacho(p.tipoDespacho)) && !p.esPublico && !p.esAbono && !['Anulado', 'Rechazado', 'Pendiente'].includes(p.status)
      );
   }, [pedidos]);
 
   const numeracionDiaria = useMemo(() => {
-    const map = {};
-    const agrupados = {};
-
-    pedidosRecepcionBase.forEach(p => {
-       const tipo = p.tipoDespacho || 'Tienda'; 
-       const fecha = p.fechaDespacho || 'SinFecha';
-       const key = `${tipo}-${fecha}`;
-       if (!agrupados[key]) agrupados[key] = [];
-       agrupados[key].push(p);
+    return calcularNumeracionDiaria(pedidosRecepcionBase, {
+      soloTipos: ['Tienda', 'Delivery'],
+      incluirPendientes: false
     });
-
-    Object.keys(agrupados).forEach(key => {
-       agrupados[key].sort((a, b) => (a.fechaCreacion || 0) - (b.fechaCreacion || 0));
-       agrupados[key].forEach((p, index) => { map[p.id] = index + 1; });
-    });
-
-    return map;
   }, [pedidosRecepcionBase]);
 
   const listado = useMemo(() => {
      let filtrados = pedidosRecepcionBase;
      if (vista === 'pendientes') filtrados = filtrados.filter(p => p.status === 'Validado');
-     if (vista === 'retiros') filtrados = filtrados.filter(p => p.status === 'Validado' && p.tipoDespacho === 'Tienda');
+     if (vista === 'retiros') filtrados = filtrados.filter(p => p.status === 'Validado' && normalizarTipoDespacho(p.tipoDespacho) === 'Tienda');
      if (vista === 'entregados') filtrados = filtrados.filter(p => p.status === 'Despachado');
 
      if (fechaFiltro) {
@@ -215,13 +210,21 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
         filtrados = filtrados.filter(p => p.fechaDespacho === `${day}/${month}/${year}`);
      }
      
-     if (tipoFiltro !== 'Todos') filtrados = filtrados.filter(p => p.tipoDespacho === tipoFiltro);
+     if (tipoFiltro !== 'Todos') filtrados = filtrados.filter(p => normalizarTipoDespacho(p.tipoDespacho) === tipoFiltro);
      if (busqueda.trim()) {
         const b = busqueda.toLowerCase();
         filtrados = filtrados.filter(p => String(p.clienteNombre || '').toLowerCase().includes(b) || String(p.retiroNombre || '').toLowerCase().includes(b));
      }
-     return filtrados.sort((a, b) => (b.fechaCreacion || 0) - (a.fechaCreacion || 0));
-  }, [pedidosRecepcionBase, vista, busqueda, fechaFiltro, tipoFiltro]);
+     if (fechaFiltro) {
+        return [...filtrados].sort((a, b) => {
+          const numA = numeracionDiaria[a.id] ?? 999999;
+          const numB = numeracionDiaria[b.id] ?? 999999;
+          if (numA !== numB) return numA - numB;
+          return (a.fechaCreacion || 0) - (b.fechaCreacion || 0);
+        });
+     }
+     return [...filtrados].sort((a, b) => (b.fechaCreacion || 0) - (a.fechaCreacion || 0));
+  }, [pedidosRecepcionBase, vista, busqueda, fechaFiltro, tipoFiltro, numeracionDiaria]);
 
   const imprimirEtiqueta = (p) => {
     const printWindow = window.open('', '_blank');
@@ -613,7 +616,15 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
 
     return (
       <div key={p.id} className={`relative bg-slate-50 dark:bg-slate-800/50 p-5 rounded-3xl border-2 transition-all shadow-sm flex flex-col h-full ${p.status === 'Despachado' ? 'border-emerald-200 dark:border-emerald-800/50 opacity-80' : p.tipoDespacho === 'Delivery' ? 'border-fuchsia-200 dark:border-fuchsia-800/50' : 'border-purple-200 dark:border-purple-800/50'}`}>
-        <div className="absolute -top-3 -left-3 bg-purple-600 text-white w-9 h-9 rounded-full flex items-center justify-center font-black border-2 border-white dark:border-slate-800 shadow-md text-lg">
+        <div
+          onClick={puedeReordenar ? () => setModalOrdenEntregas({
+            tipo: normalizarTipoDespacho(p.tipoDespacho),
+            fechaIso: ddmmyyyyToIso(p.fechaDespacho) || fechaFiltro || getHoyISO(),
+            pedidoId: p.id
+          }) : undefined}
+          title={puedeReordenar ? 'Clic para ajustar número y orden de entrega' : undefined}
+          className={`absolute -top-3 -left-3 ${normalizarTipoDespacho(p.tipoDespacho) === 'Delivery' ? 'bg-fuchsia-600' : 'bg-purple-600'} text-white w-9 h-9 rounded-full flex items-center justify-center font-black border-2 border-white dark:border-slate-800 shadow-md text-lg ${puedeReordenar ? 'cursor-pointer hover:scale-110 transition-transform' : ''}`}
+        >
           {numeracionDiaria[p.id] || '-'}
         </div>
         
@@ -731,22 +742,38 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
          <div>
             <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2.5"><Package className="text-purple-600" /> Recepción Bluher</h2>
          </div>
-         <div className="flex flex-wrap gap-1.5 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl">
-           {[
-              { id: 'pendientes', label: 'Todos Pendientes' },
-              { id: 'retiros', label: 'Por Retirar' },
-              { id: 'entregados', label: 'Historial' },
-              { id: 'inventario', label: 'Cierre Físico' },
-              { id: 'auditoria', label: 'Auditoría / Cierres' }
-           ].map(v => (
-              <button 
-                 key={v.id} 
-                 onClick={()=>setVista(v.id)} 
-                 className={`px-3 py-2 text-xs font-bold rounded-lg transition-all ${vista===v.id ? 'bg-white dark:bg-slate-700 shadow text-purple-700 dark:text-purple-400':'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}
-              >
-                 {v.label}
-              </button>
-           ))}
+         <div className="flex flex-wrap items-center gap-2">
+           {puedeReordenar && (
+             <button
+               type="button"
+               onClick={() => setModalOrdenEntregas({
+                 tipo: tipoFiltro === 'Delivery' ? 'Delivery' : 'Tienda',
+                 fechaIso: fechaFiltro || getHoyISO(),
+                 pedidoId: null
+               })}
+               className="px-3.5 py-2 text-xs font-black rounded-xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-900/30 dark:hover:bg-purple-900/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 flex items-center gap-1.5 transition-colors shadow-sm"
+               title="Ajustar número y orden real de entregas Tienda / Delivery"
+             >
+               <ArrowUpDown size={14} /> Ordenar Entregas
+             </button>
+           )}
+           <div className="flex flex-wrap gap-1.5 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl">
+             {[
+                { id: 'pendientes', label: 'Todos Pendientes' },
+                { id: 'retiros', label: 'Por Retirar' },
+                { id: 'entregados', label: 'Historial' },
+                { id: 'inventario', label: 'Cierre Físico' },
+                { id: 'auditoria', label: 'Auditoría / Cierres' }
+             ].map(v => (
+                <button 
+                   key={v.id} 
+                   onClick={()=>setVista(v.id)} 
+                   className={`px-3 py-2 text-xs font-bold rounded-lg transition-all ${vista===v.id ? 'bg-white dark:bg-slate-700 shadow text-purple-700 dark:text-purple-400':'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}
+                >
+                   {v.label}
+                </button>
+             ))}
+           </div>
          </div>
        </div>
 
@@ -1016,7 +1043,7 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
                         <Store size={18} /><h3 className="text-lg font-black">Entregas en Tienda</h3>
                      </div>
                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                        {listado.filter(p => p.tipoDespacho === 'Tienda').sort((a, b) => (a.fechaCreacion || 0) - (b.fechaCreacion || 0)).map(p => renderTarjetaPedido(p))}
+                        {listado.filter(p => normalizarTipoDespacho(p.tipoDespacho) === 'Tienda').sort((a, b) => ((numeracionDiaria[a.id] ?? 999999) - (numeracionDiaria[b.id] ?? 999999)) || ((a.fechaCreacion || 0) - (b.fechaCreacion || 0))).map(p => renderTarjetaPedido(p))}
                      </div>
                   </div>
                   <div>
@@ -1024,7 +1051,7 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
                         <Bike size={18} /><h3 className="text-lg font-black">Deliverys</h3>
                      </div>
                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                        {listado.filter(p => p.tipoDespacho === 'Delivery').sort((a, b) => (a.fechaCreacion || 0) - (b.fechaCreacion || 0)).map(p => renderTarjetaPedido(p))}
+                        {listado.filter(p => normalizarTipoDespacho(p.tipoDespacho) === 'Delivery').sort((a, b) => ((numeracionDiaria[a.id] ?? 999999) - (numeracionDiaria[b.id] ?? 999999)) || ((a.fechaCreacion || 0) - (b.fechaCreacion || 0))).map(p => renderTarjetaPedido(p))}
                      </div>
                   </div>
                </div>
@@ -1112,6 +1139,24 @@ export default function PanelRecepcion({ pedidos, catalogo = [], stock = {}, per
              </div>
            </div>
          </div>
+       )}
+
+       {/* MODAL REORDENAR ENTREGAS (ADMIN Y ADMINISTRACIÓN) */}
+       {puedeReordenar && modalOrdenEntregas && (
+         <ModalOrdenarEntregas
+           isOpen={Boolean(modalOrdenEntregas)}
+           onClose={() => setModalOrdenEntregas(null)}
+           pedidos={pedidos}
+           fechaInicialIso={modalOrdenEntregas.fechaIso}
+           tipoInicial={modalOrdenEntregas.tipo}
+           pedidoDestacadoId={modalOrdenEntregas.pedidoId}
+           incluirPendientesInicial={false}
+           db={db}
+           appId={appId}
+           perfil={perfil}
+           loggear={loggear}
+           dialogs={dialogs}
+         />
        )}
 
        {/* MODAL PARA PREVISUALIZACIÓN DE IMÁGENES COMPLETA */}

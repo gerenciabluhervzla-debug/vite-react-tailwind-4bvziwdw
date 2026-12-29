@@ -1,9 +1,16 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Wallet, CheckSquare, Package, Gift, FileText, ShieldCheck, Eye, CalendarDays, Clock, AlertTriangle, CheckCircle, Percent, Power, PowerOff, X, UploadCloud, Loader2, ImageIcon, MessageSquare, Database, DownloadCloud, Upload, Ban, Search, Edit3, Truck, Store as StoreIcon, Bike, RotateCcw } from 'lucide-react';
+import { Wallet, CheckSquare, Package, Gift, FileText, ShieldCheck, Eye, CalendarDays, Clock, AlertTriangle, CheckCircle, Percent, Power, PowerOff, X, UploadCloud, Loader2, ImageIcon, MessageSquare, Database, DownloadCloud, Upload, Ban, Search, Edit3, Truck, Store as StoreIcon, Bike, RotateCcw, ArrowUpDown } from 'lucide-react';
 import { StatusBadge, InputDark } from '../components/ui';
+import ModalOrdenarEntregas from '../components/modals/ModalOrdenarEntregas';
 import { setDoc, doc, updateDoc, increment, deleteDoc, getDocs, getDoc, collection, addDoc, deleteField } from 'firebase/firestore'; import { URL_GOOGLE_SCRIPT } from '../config/firebase';
 import { compressImage } from '../utils/image';
 import { ROLES } from '../config/constants';
+import {
+  normalizarTipoDespacho,
+  esPedidoRecepcion,
+  calcularNumeracionDiaria,
+  ddmmyyyyToIso
+} from '../utils/numeracion';
 import {
   round2,
   parseNumero,
@@ -30,6 +37,9 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
   // 📅 Modal cambio de fecha de despacho
   const [modalFecha, setModalFecha] = useState(null); // { pedido, nuevaFecha }
   const [guardandoFecha, setGuardandoFecha] = useState(false);
+
+  // 🔢 Modal reordenar entregas Tienda / Delivery (Admin y Administración)
+  const [modalOrdenEntregas, setModalOrdenEntregas] = useState(null); // { tipo, fechaIso, pedidoId, incluirPendientes }
 
   // 👩 Modal renombrar asesora
   const [modalAsesora, setModalAsesora] = useState(null); // { nombreAntiguo, nombreNuevo }
@@ -205,21 +215,50 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
     return todosHistorial.sort((a, b) => b.fechaCreacion - a.fechaCreacion);
   }, [pedidos, fechaInicio, fechaFin, mostrarAnulados]);
 
+  // Numeración diaria unificada para Tienda y Delivery (idéntica a Recepción y Ventas)
+  const numeracionRecepcionValidada = useMemo(() => {
+    return calcularNumeracionDiaria(pedidos, {
+      soloTipos: ['Tienda', 'Delivery'],
+      incluirPendientes: false
+    });
+  }, [pedidos]);
+
+  const numeracionRecepcionConPendientes = useMemo(() => {
+    return calcularNumeracionDiaria(pedidos, {
+      soloTipos: ['Tienda', 'Delivery'],
+      incluirPendientes: true
+    });
+  }, [pedidos]);
+
   const listado = useMemo(() => {
     let base = vistaAdmin === 'pendientes' ? pendientesOrdenados : historialFiltrado;
 
     if (filtroDespacho !== 'Todos') {
-      base = base.filter(p => {
-        const tipo = p.tipoDespacho === 'Entrega en tienda' ? 'Tienda' : (p.tipoDespacho || 'Nacional');
-        return tipo === filtroDespacho;
+      base = base.filter(p => normalizarTipoDespacho(p.tipoDespacho) === filtroDespacho);
+    }
+
+    if (busqueda.trim()) {
+      const busquedaMinuscula = busqueda.toLowerCase();
+      base = base.filter(p => p.clienteNombre?.toLowerCase().includes(busquedaMinuscula));
+    }
+
+    // Al ver Tienda o Delivery de un día específico en Historial, ordenar según el número de entrega (manual/automático)
+    if (
+      vistaAdmin === 'historial' &&
+      ['Tienda', 'Delivery'].includes(filtroDespacho) &&
+      fechaInicio &&
+      fechaInicio === fechaFin
+    ) {
+      return [...base].sort((a, b) => {
+        const numA = numeracionRecepcionValidada[a.id] ?? 999999;
+        const numB = numeracionRecepcionValidada[b.id] ?? 999999;
+        if (numA !== numB) return numA - numB;
+        return (a.fechaCreacion || 0) - (b.fechaCreacion || 0);
       });
     }
 
-    if (!busqueda.trim()) return base;
-
-    const busquedaMinuscula = busqueda.toLowerCase();
-    return base.filter(p => p.clienteNombre?.toLowerCase().includes(busquedaMinuscula));
-  }, [vistaAdmin, pendientesOrdenados, historialFiltrado, busqueda, filtroDespacho]);
+    return base;
+  }, [vistaAdmin, pendientesOrdenados, historialFiltrado, busqueda, filtroDespacho, fechaInicio, fechaFin, numeracionRecepcionValidada]);
 
   const actualizarTasa = async () => {
     dialogs.prompt("Ingresa la nueva tasa del día en Bolívares (Bs/$):", async (nuevaTasa) => {
@@ -691,6 +730,9 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
           tasaValidacion: deleteField(),
           fechaValidacion: deleteField(), // Al reversar limpiamos la fecha de afectación
           fechaEntregaFisica: deleteField(),
+          ordenEntrega: deleteField(),
+          ordenEntregaActualizadoPor: deleteField(),
+          fechaOrdenEntrega: deleteField(),
           notasAuditoria: [...(pedido.notasAuditoria || []), {
             fecha: Date.now(),
             texto: pedido.esAbono
@@ -860,6 +902,21 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
               {esAdmin && <button onClick={() => setVistaAdmin('pendientes')} className={`px-5 py-2.5 text-sm font-bold rounded-lg whitespace-nowrap transition-all flex-grow sm:flex-grow-0 text-center ${vistaAdmin === 'pendientes' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Pendientes ({pendientesOrdenados.length})</button>}
               <button onClick={() => setVistaAdmin('historial')} className={`px-5 py-2.5 text-sm font-bold rounded-lg whitespace-nowrap transition-all flex-grow sm:flex-grow-0 text-center ${vistaAdmin === 'historial' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Historial General</button>
               {esAuditor && <button onClick={() => setVistaAdmin('auditoria')} className={`px-5 py-2.5 text-sm font-bold rounded-lg whitespace-nowrap transition-all flex-grow sm:flex-grow-0 text-center ${vistaAdmin === 'auditoria' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Diario de Auditoría</button>}
+              {esAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setModalOrdenEntregas({
+                    tipo: filtroDespacho === 'Delivery' ? 'Delivery' : 'Tienda',
+                    fechaIso: vistaAdmin === 'historial' && fechaInicio ? fechaInicio : hoyStr,
+                    pedidoId: null,
+                    incluirPendientes: vistaAdmin === 'pendientes'
+                  })}
+                  className="px-4 py-2.5 text-sm font-bold rounded-lg whitespace-nowrap transition-all flex items-center justify-center gap-1.5 text-purple-700 hover:bg-purple-100 dark:text-purple-300 dark:hover:bg-purple-900/40"
+                  title="Modificar número y orden de entregas Tienda / Delivery"
+                >
+                  <ArrowUpDown size={15} /> Ordenar Entregas
+                </button>
+              )}
               {esAdmin && <a href="#recepcion" className="px-5 py-2.5 text-sm font-bold rounded-lg whitespace-nowrap transition-all flex items-center justify-center gap-2 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-400 dark:hover:bg-emerald-900/40"><Package size={16} /> Módulo Recepción</a>}
             </div>
           </div>
@@ -906,14 +963,41 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
           <div className="flex flex-col gap-6">
             {listado.length === 0 ? (
               <div className="p-12 text-center text-slate-400 font-bold border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-3xl">No hay pedidos para mostrar con estos filtros.</div>
-            ) : listado.map((p, index) => (
+            ) : listado.map((p, index) => {
+              const tipoNorm = normalizarTipoDespacho(p.tipoDespacho);
+              const esRecep = esPedidoRecepcion(p);
+              const numEntrega = esRecep
+                ? (p.status === 'Pendiente'
+                    ? numeracionRecepcionConPendientes[p.id]
+                    : numeracionRecepcionValidada[p.id])
+                : null;
+              const mostrarNumEntregaEnCirculo = esRecep && ['Tienda', 'Delivery'].includes(filtroDespacho) && numEntrega;
+              const abrirOrdenDePedido = () => {
+                if (!esAdmin || !esRecep || p.status === 'Anulado' || p.status === 'Rechazado' || p.esAbono) return;
+                setModalOrdenEntregas({
+                  tipo: tipoNorm,
+                  fechaIso: ddmmyyyyToIso(p.fechaDespacho) || getFechaFiltroObj(p).iso || hoyStr,
+                  pedidoId: p.id,
+                  incluirPendientes: p.status === 'Pendiente'
+                });
+              };
+
+              return (
               <div key={p.id} className={`relative flex flex-col lg:grid lg:grid-cols-12 gap-6 p-6 md:p-8 transition-all border-2 rounded-[2rem] shadow-sm 
                 ${vistaAdmin === 'historial' && esAuditor && p.revisadoAuditorPersonal ? 'bg-teal-50/50 dark:bg-teal-900/10 border-teal-200 dark:border-teal-800'
                   : vistaAdmin === 'historial' && !p.auditado && p.status !== 'Anulado' ? 'bg-white dark:bg-slate-800 border-amber-300 dark:border-amber-700'
                     : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-600 hover:border-sky-300'}`}>
 
-                <div className="absolute -top-3 -left-3 bg-[#003366] dark:bg-sky-600 text-white w-8 h-8 rounded-full flex items-center justify-center font-black border-2 border-white dark:border-slate-800 shadow-md z-10">
-                  {index + 1}
+                <div
+                  onClick={esAdmin && esRecep && p.status !== 'Anulado' && p.status !== 'Rechazado' && !p.esAbono ? abrirOrdenDePedido : undefined}
+                  title={esAdmin && esRecep ? 'Clic para ajustar número y orden de entrega' : undefined}
+                  className={`absolute -top-3 -left-3 text-white w-8 h-8 rounded-full flex items-center justify-center font-black border-2 border-white dark:border-slate-800 shadow-md z-10 ${
+                    mostrarNumEntregaEnCirculo
+                      ? (tipoNorm === 'Delivery' ? 'bg-fuchsia-600' : 'bg-purple-600')
+                      : 'bg-[#003366] dark:bg-sky-600'
+                  } ${esAdmin && esRecep && p.status !== 'Anulado' && p.status !== 'Rechazado' && !p.esAbono ? 'cursor-pointer hover:scale-110 transition-transform' : ''}`}
+                >
+                  {mostrarNumEntregaEnCirculo ? numEntrega : index + 1}
                 </div>
 
                 <div className="absolute top-5 right-6"><StatusBadge status={p.status} /></div>
@@ -930,9 +1014,22 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
                     {p.esAbono && <span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded border border-emerald-300 flex items-center gap-1"><Wallet size={12} /> ABONO PURO</span>}
                     {p.esConsignacion && <span className="bg-amber-100 text-amber-800 px-2 py-0.5 rounded border border-amber-300 flex items-center gap-1"><Package size={12} /> CONSIGNACIÓN</span>}
 
-                    {p.tipoDespacho === 'Delivery' && <span className="bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-900/40 dark:text-fuchsia-400 px-2 py-0.5 rounded border border-fuchsia-200 dark:border-fuchsia-800 flex items-center gap-1"><Bike size={12} /> Delivery</span>}
-                    {p.tipoDespacho === 'Tienda' && <span className="bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400 px-2 py-0.5 rounded border border-purple-200 dark:border-purple-800 flex items-center gap-1"><StoreIcon size={12} /> Tienda</span>}
-                    {(p.tipoDespacho === 'Nacional' || !p.tipoDespacho) && <span className="bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-400 px-2 py-0.5 rounded border border-orange-200 dark:border-orange-800 flex items-center gap-1"><Truck size={12} /> Nacional</span>}
+                    {tipoNorm === 'Delivery' && (
+                      <span className="bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-900/40 dark:text-fuchsia-400 px-2 py-0.5 rounded border border-fuchsia-200 dark:border-fuchsia-800 flex items-center gap-1">
+                        <Bike size={12} /> Delivery{numEntrega ? ` #${numEntrega}` : ''}
+                      </span>
+                    )}
+                    {tipoNorm === 'Tienda' && (
+                      <span className="bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400 px-2 py-0.5 rounded border border-purple-200 dark:border-purple-800 flex items-center gap-1">
+                        <StoreIcon size={12} /> Tienda{numEntrega ? ` #${numEntrega}` : ''}
+                      </span>
+                    )}
+                    {esRecep && Number.isFinite(Number(p.ordenEntrega)) && Number(p.ordenEntrega) >= 1 && (
+                      <span className="bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800 text-[9px]">
+                        Orden Manual
+                      </span>
+                    )}
+                    {tipoNorm === 'Nacional' && <span className="bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-400 px-2 py-0.5 rounded border border-orange-200 dark:border-orange-800 flex items-center gap-1"><Truck size={12} /> Nacional</span>}
                   </div>
 
                   <div className="text-xs font-semibold text-slate-500 flex items-center flex-wrap gap-2 mb-4">
@@ -1149,6 +1246,17 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
                     </button>
                   )}
 
+                  {/* 🔢 BOTÓN CAMBIAR N° / ORDEN DE ENTREGA (TIENDA Y DELIVERY) */}
+                  {esAdmin && esRecep && !p.esAbono && p.status !== 'Anulado' && p.status !== 'Rechazado' && (
+                    <button
+                      type="button"
+                      onClick={abrirOrdenDePedido}
+                      className="mb-3 bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-700 dark:bg-purple-900/20 dark:border-purple-800 dark:text-purple-300 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow-sm w-full"
+                    >
+                      <ArrowUpDown size={14} /> Cambiar N° / Orden{numEntrega ? ` (#${numEntrega})` : ''}
+                    </button>
+                  )}
+
                   {vistaAdmin === 'historial' && esAdmin && ['Validado', 'Despachado'].includes(p.status) && !p.auditado && (
                     <button onClick={() => abrirModalValidacion(p, true)} className="mb-3 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-700 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-400 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow-sm w-full">
                       <Edit3 size={16} /> Corregir Validación
@@ -1205,7 +1313,8 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -1762,6 +1871,23 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
             </div>
           </div>
         </div>
+      )}
+      {/* 🔢 MODAL REORDENAR ENTREGAS TIENDA / DELIVERY */}
+      {esAdmin && modalOrdenEntregas && (
+        <ModalOrdenarEntregas
+          isOpen={Boolean(modalOrdenEntregas)}
+          onClose={() => setModalOrdenEntregas(null)}
+          pedidos={pedidos}
+          fechaInicialIso={modalOrdenEntregas.fechaIso}
+          tipoInicial={modalOrdenEntregas.tipo}
+          pedidoDestacadoId={modalOrdenEntregas.pedidoId}
+          incluirPendientesInicial={modalOrdenEntregas.incluirPendientes}
+          db={db}
+          appId={appId}
+          perfil={perfil}
+          loggear={loggear}
+          dialogs={dialogs}
+        />
       )}
     </div>
   );
