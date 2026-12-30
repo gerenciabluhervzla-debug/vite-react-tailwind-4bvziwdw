@@ -1,7 +1,8 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { Wallet, CheckSquare, Package, Gift, FileText, ShieldCheck, Eye, CalendarDays, Clock, AlertTriangle, CheckCircle, Percent, Power, PowerOff, X, UploadCloud, Loader2, ImageIcon, MessageSquare, Database, DownloadCloud, Upload, Ban, Search, Edit3, Truck, Store as StoreIcon, Bike, RotateCcw, ArrowUpDown } from 'lucide-react';
 import { StatusBadge, InputDark } from '../components/ui';
-import ModalOrdenarEntregas from '../components/modals/ModalOrdenarEntregas';
+
+const ModalOrdenarEntregas = lazy(() => import('../components/modals/ModalOrdenarEntregas'));
 import { setDoc, doc, updateDoc, increment, deleteDoc, getDocs, getDoc, collection, addDoc, deleteField } from 'firebase/firestore'; import { URL_GOOGLE_SCRIPT } from '../config/firebase';
 import { compressImage } from '../utils/image';
 import { ROLES } from '../config/constants';
@@ -781,46 +782,46 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
   const isGlobalDiscountActiveStatus = config?.descuentoGlobalActivo;
 
   return (
-    <div className="space-y-6 animate-in fade-in relative">
+    <div className="space-y-5 animate-in fade-in relative">
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
-        <div className="bg-[#003366] text-white p-6 rounded-[2rem] border-4 border-sky-400/20 shadow-xl flex flex-col relative overflow-hidden h-full">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-2">
+        <div className="bg-[#003366] dark:bg-[#0B1C30] text-white p-5 rounded-xl border border-[#001E40] dark:border-[#26364A] shadow-card flex flex-col relative overflow-hidden h-full">
           <div className="relative z-10 mb-4">
-            <div className="text-xs font-black uppercase tracking-widest opacity-60 mb-1">Tasa Bluher</div>
-            <h2 className="text-4xl font-black">{config?.tasaDia || 1} <span className="text-lg">Bs/$</span></h2>
-            {!tasaActualizadaHoy && <div className="mt-2 text-[10px] font-bold text-yellow-300 bg-yellow-900/30 px-3 py-1.5 rounded-lg border border-yellow-400 inline-block uppercase tracking-wider">⚠️ Actualiza la tasa de hoy.</div>}
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-200/80 mb-1">Tasa Bluher</div>
+            <h2 className="font-display font-mono tabular-nums text-3xl font-bold">{config?.tasaDia || 1} <span className="text-base font-sans text-sky-200">Bs/$</span></h2>
+            {!tasaActualizadaHoy && <div className="mt-2 text-[11px] font-semibold text-[#FFDCC3] bg-[#6E3900]/80 px-2.5 py-1 rounded-lg border border-[#904D00] inline-block">⚠️ Actualiza la tasa de hoy</div>}
           </div>
-          {esAdmin && <button onClick={actualizarTasa} className="mt-auto bg-sky-500 hover:bg-sky-400 px-6 py-3 rounded-xl font-bold text-sm shadow-md transition-colors w-full relative z-10">Ajustar Tasa</button>}
+          {esAdmin && <button type="button" onClick={actualizarTasa} className="mt-auto bg-[#006398] hover:bg-[#0284C7] px-4 py-2.5 rounded-lg font-semibold text-xs shadow-sm transition-colors w-full relative z-10">Ajustar Tasa del Día</button>}
         </div>
 
         {esAdminSupremo && (
-          <div className={`p-6 rounded-[2rem] shadow-xl relative overflow-hidden border-4 flex flex-col h-full ${isGlobalDiscountActiveStatus ? 'bg-gradient-to-r from-emerald-600 to-teal-600 border-emerald-400/30 text-white' : 'bg-gradient-to-r from-pink-600 to-purple-700 border-pink-400/30 text-white'}`}>
-            <Percent size={120} className="absolute -right-6 -bottom-6 opacity-10 pointer-events-none" />
-            <div className="flex justify-between items-start mb-4 relative z-10">
+          <div className={`p-5 rounded-xl shadow-card relative overflow-hidden border flex flex-col h-full ${isGlobalDiscountActiveStatus ? 'bg-[#005137] border-[#006C4A] text-white' : 'bg-[#001E40] dark:bg-[#102034] border-[#003366] dark:border-[#26364A] text-white'}`}>
+            <Percent size={96} className="absolute -right-5 -bottom-5 opacity-10 pointer-events-none" />
+            <div className="flex justify-between items-start mb-3 relative z-10">
               <div>
-                <h3 className="text-xl font-black flex items-center gap-2">Campaña Global</h3>
-                <p className="text-xs font-medium opacity-80 mt-1">Rebaja en toda la tienda.</p>
+                <h3 className="font-display text-base font-bold flex items-center gap-2">Campaña Global</h3>
+                <p className="text-xs text-sky-200/80 mt-0.5">Rebaja automática en tienda.</p>
               </div>
               {isGlobalDiscountActiveStatus && (
-                <span className="bg-emerald-800/50 text-emerald-100 px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border border-emerald-400/30 flex items-center gap-1 animate-pulse"><Power size={12} /> Activa</span>
+                <span className="bg-[#85F8C4]/20 text-[#85F8C4] px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-[#85F8C4]/30 flex items-center gap-1"><Power size={11} /> Activa</span>
               )}
             </div>
 
             <div className="relative z-10 mt-auto">
               {isGlobalDiscountActiveStatus ? (
-                <div className="flex flex-col sm:flex-row justify-between items-center gap-4 bg-white/10 p-5 rounded-2xl backdrop-blur-sm border border-white/20">
+                <div className="flex flex-col sm:flex-row justify-between items-center gap-3 bg-white/10 p-3.5 rounded-lg border border-white/15">
                   <div>
-                    <div className="text-3xl font-black">{config?.descuentoGlobalPorcentaje}% OFF</div>
-                    <div className="text-[10px] font-bold mt-1 bg-black/20 inline-block px-2 py-1 rounded uppercase tracking-wider">Hasta {config?.descuentoGlobalFin}</div>
+                    <div className="font-display font-mono tabular-nums text-2xl font-bold">{config?.descuentoGlobalPorcentaje}% OFF</div>
+                    <div className="text-[11px] font-medium mt-0.5 text-emerald-200">Hasta {config?.descuentoGlobalFin}</div>
                   </div>
-                  <button onClick={apagarDescuento} className="bg-red-500 hover:bg-red-600 text-white font-bold py-3 px-6 rounded-xl flex items-center gap-2 shadow-lg transition-transform hover:-translate-y-0.5 w-full sm:w-auto justify-center"><PowerOff size={18} /> Detener</button>
+                  <button type="button" onClick={apagarDescuento} className="bg-[#BF0715] hover:bg-[#93000B] text-white font-semibold py-2 px-4 rounded-lg flex items-center gap-1.5 shadow-sm transition-colors text-xs w-full sm:w-auto justify-center"><PowerOff size={15} /> Detener</button>
                 </div>
               ) : (
-                <form onSubmit={guardarDescuento} className="grid grid-cols-2 gap-3">
-                  <div className="col-span-2 flex flex-col"><label className="text-[10px] font-black uppercase opacity-70 mb-1 ml-1">Rebaja (%)</label><input type="number" min="1" max="99" required value={descForm.porcentaje} onChange={e => setDescForm({ ...descForm, porcentaje: e.target.value })} className="p-2.5 rounded-xl bg-black/20 border border-white/20 outline-none text-white font-bold text-sm" placeholder="Ej: 15" /></div>
-                  <div className="flex flex-col"><label className="text-[10px] font-black uppercase opacity-70 mb-1 ml-1">Inicio</label><input type="date" required value={descForm.inicio} onChange={e => setDescForm({ ...descForm, inicio: e.target.value })} className="p-2.5 rounded-xl bg-black/20 border border-white/20 outline-none text-white font-bold text-xs" /></div>
-                  <div className="flex flex-col"><label className="text-[10px] font-black uppercase opacity-70 mb-1 ml-1">Fin</label><input type="date" required value={descForm.fin} onChange={e => setDescForm({ ...descForm, fin: e.target.value })} className="p-2.5 rounded-xl bg-black/20 border border-white/20 outline-none text-white font-bold text-xs" /></div>
-                  <div className="col-span-2 mt-2"><button type="submit" className="w-full bg-white text-purple-700 font-black py-3 rounded-xl shadow-lg transition-transform hover:-translate-y-0.5 text-sm uppercase tracking-widest">Activar Campaña</button></div>
+                <form onSubmit={guardarDescuento} className="grid grid-cols-2 gap-2.5">
+                  <div className="col-span-2 flex flex-col"><label className="text-[10px] font-semibold uppercase text-sky-200/80 mb-1">Rebaja (%)</label><input type="number" min="1" max="99" required value={descForm.porcentaje} onChange={e => setDescForm({ ...descForm, porcentaje: e.target.value })} className="px-2.5 py-2 rounded-lg bg-white/10 border border-white/20 outline-none text-white font-mono tabular-nums font-semibold text-xs" placeholder="Ej: 15" /></div>
+                  <div className="flex flex-col"><label className="text-[10px] font-semibold uppercase text-sky-200/80 mb-1">Inicio</label><input type="date" required value={descForm.inicio} onChange={e => setDescForm({ ...descForm, inicio: e.target.value })} className="px-2 py-2 rounded-lg bg-white/10 border border-white/20 outline-none text-white font-medium text-xs" /></div>
+                  <div className="flex flex-col"><label className="text-[10px] font-semibold uppercase text-sky-200/80 mb-1">Fin</label><input type="date" required value={descForm.fin} onChange={e => setDescForm({ ...descForm, fin: e.target.value })} className="px-2 py-2 rounded-lg bg-white/10 border border-white/20 outline-none text-white font-medium text-xs" /></div>
+                  <div className="col-span-2 mt-1"><button type="submit" className="w-full bg-white text-[#001E40] hover:bg-[#EFF4FF] font-semibold py-2 rounded-lg shadow-sm transition-colors text-xs">Activar Campaña</button></div>
                 </form>
               )}
             </div>
@@ -828,98 +829,105 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
         )}
 
         {esAdminSupremo && (
-          <div className="bg-slate-900 text-white p-6 rounded-[2rem] shadow-xl relative overflow-hidden border-4 border-slate-700 flex flex-col h-full">
-            <Database size={120} className="absolute -right-6 -bottom-6 opacity-10 pointer-events-none" />
-            <div className="flex justify-between items-start mb-4 relative z-10">
+          <div className="bg-white dark:bg-[#102034] text-[#0B1C30] dark:text-white p-5 rounded-xl shadow-card relative overflow-hidden border border-[#C3C6D1]/75 dark:border-[#26364A] flex flex-col h-full">
+            <Database size={92} className="absolute -right-5 -bottom-5 opacity-[0.06] pointer-events-none" />
+            <div className="flex justify-between items-start mb-3 relative z-10">
               <div>
-                <h3 className="text-xl font-black flex items-center gap-2">Base de Datos</h3>
-                <p className="text-xs font-medium opacity-80 mt-1">Backup en Google Drive.</p>
+                <h3 className="font-display text-base font-bold flex items-center gap-2">Respaldo Base de Datos</h3>
+                <p className="text-xs text-[#43474F] dark:text-slate-400 mt-0.5">Backup en Google Drive y JSON.</p>
               </div>
               {config?.ultimaFechaBackup === hoyStr && (
-                <span className="bg-emerald-500/30 text-emerald-300 px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border border-emerald-400/30 flex items-center gap-1"><CheckCircle size={12} /> Al día</span>
+                <span className="bg-[#D3F9E6] text-[#002114] dark:bg-[#005137] dark:text-[#85F8C4] px-2.5 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1"><CheckCircle size={11} /> Al día</span>
               )}
             </div>
 
-            <div className="relative z-10 mt-auto bg-white/5 p-4 rounded-2xl border border-white/10 flex flex-col gap-3">
+            <div className="relative z-10 mt-auto bg-[#F8F9FF] dark:bg-[#0B1C30] p-3.5 rounded-lg border border-[#C3C6D1]/60 dark:border-[#26364A] flex flex-col gap-2.5">
               <div>
-                <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest mb-0.5">Último backup exportado:</div>
-                <div className="text-sm font-black text-emerald-300">{config?.ultimaFechaBackup === hoyStr ? 'Hoy, sistema respaldado.' : (config?.ultimaFechaBackup || 'Nunca')}</div>
+                <div className="text-[10px] font-semibold text-[#43474F] dark:text-slate-400 uppercase tracking-wider mb-0.5">Último backup</div>
+                <div className="text-xs font-mono tabular-nums font-bold text-[#006C4A] dark:text-[#68DBA9]">{config?.ultimaFechaBackup === hoyStr ? 'Hoy — respaldado' : (config?.ultimaFechaBackup || 'Nunca')}</div>
               </div>
-              <div className="flex flex-col gap-2">
-                <div className="flex gap-2">
-                  <button onClick={() => triggerBackup(false)} disabled={backupLoading} className="bg-sky-500 hover:bg-sky-600 text-white font-bold py-2.5 px-3 rounded-xl flex items-center justify-center gap-1 shadow-md transition-all flex-1 text-xs disabled:opacity-50">
-                    {backupLoading ? <Loader2 size={16} className="animate-spin" /> : <DownloadCloud size={16} />}
-                    {backupLoading ? 'Generando...' : 'Backup'}
-                  </button>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => triggerBackup(false)} disabled={backupLoading} className="bg-[#001E40] hover:bg-[#003366] dark:bg-[#006398] dark:hover:bg-[#0284C7] text-white font-semibold py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 shadow-sm transition-colors flex-1 text-xs disabled:opacity-50">
+                  {backupLoading ? <Loader2 size={14} className="animate-spin" /> : <DownloadCloud size={14} />}
+                  {backupLoading ? 'Generando...' : 'Backup'}
+                </button>
 
-                  <label className="bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold py-2.5 px-3 rounded-xl flex items-center justify-center gap-1 shadow-md transition-all flex-1 cursor-pointer text-xs">
-                    {backupLoading ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
-                    {backupLoading ? 'Cargando...' : 'Restaurar'}
-                    <input type="file" accept=".json" className="hidden" onChange={handleRestaurarBackup} disabled={backupLoading} />
-                  </label>
-                </div>
+                <label className="bg-white dark:bg-[#1B2B3F] hover:bg-[#EFF4FF] dark:hover:bg-[#26364A] text-[#0B1C30] dark:text-slate-200 border border-[#C3C6D1] dark:border-[#26364A] font-semibold py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-colors flex-1 cursor-pointer text-xs">
+                  {backupLoading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                  {backupLoading ? 'Cargando...' : 'Restaurar'}
+                  <input type="file" accept=".json" className="hidden" onChange={handleRestaurarBackup} disabled={backupLoading} />
+                </label>
               </div>
             </div>
           </div>
         )}
       </div>
 
-      <div className="bg-white dark:bg-slate-800 p-6 md:p-8 rounded-[2rem] border border-slate-200 dark:border-slate-700 shadow-sm">
+      <div className="bg-white dark:bg-[#102034] p-4 md:p-6 rounded-xl border border-[#C3C6D1]/75 dark:border-[#26364A] shadow-card">
 
-        <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-6 border-b border-slate-100 dark:border-slate-700 pb-4 gap-4">
-          <div>
-            <h2 className="text-2xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-3"><CheckSquare className="text-sky-600" /> Validación y Auditoría</h2>
+        <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-5 border-b border-[#C3C6D1]/70 dark:border-[#26364A] pb-4 gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h2 className="font-display text-lg md:text-xl font-bold text-[#0B1C30] dark:text-white flex items-center gap-2"><CheckSquare size={20} className="text-[#006398] dark:text-[#93CCFF]" /> Validación y Auditoría</h2>
+            <span className="font-mono tabular-nums text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#FFDCC3] text-[#2F1500] dark:bg-[#6E3900] dark:text-[#FFDCC3]">
+              {pendientesOrdenados.length} por validar
+            </span>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center gap-4 w-full xl:w-auto">
+          <div className="flex flex-wrap items-center gap-2.5 w-full xl:w-auto">
+            <select
+              value={filtroDespacho}
+              onChange={e => setFiltroDespacho(e.target.value)}
+              className="px-3 py-2 border border-[#C3C6D1] dark:border-[#26364A] rounded-lg bg-[#F8F9FF] dark:bg-[#0B1C30] text-xs font-semibold text-[#0B1C30] dark:text-white outline-none focus:border-[#006398] transition-colors"
+            >
+              <option value="Todos">Todos los despachos</option>
+              <option value="Nacional">Nacional</option>
+              <option value="Delivery">Delivery</option>
+              <option value="Tienda">Tienda</option>
+            </select>
 
-            <div className="flex flex-col w-full sm:w-auto">
-              <label className="text-[10px] font-black uppercase text-slate-500 ml-1 mb-1">Tipo Despacho</label>
-              <select
-                value={filtroDespacho}
-                onChange={e => setFiltroDespacho(e.target.value)}
-                className="w-full sm:w-32 p-2 border-2 border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-900 text-sm font-bold outline-none focus:border-sky-500 transition-colors"
-              >
-                <option value="Todos">Todos</option>
-                <option value="Nacional">Nacional</option>
-                <option value="Delivery">Delivery</option>
-                <option value="Tienda">Tienda</option>
-              </select>
-            </div>
-
-            <div className="relative w-full sm:w-64 mt-4 sm:mt-0 self-end">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+            <div className="relative flex-1 sm:flex-none sm:w-56">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
               <input
                 type="text"
-                placeholder="Buscar por cliente..."
-                className="w-full pl-10 pr-4 py-2 border-2 border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-900 text-sm font-bold outline-none focus:border-sky-500 transition-colors"
+                placeholder="Buscar cliente, ref. o #N..."
+                className="w-full pl-9 pr-3 py-2 border border-[#C3C6D1] dark:border-[#26364A] rounded-lg bg-[#F8F9FF] dark:bg-[#0B1C30] text-xs font-medium text-[#0B1C30] dark:text-white outline-none focus:border-[#006398] transition-colors"
                 value={busqueda}
                 onChange={(e) => setBusqueda(e.target.value)}
               />
             </div>
 
-            <div className="flex flex-wrap sm:flex-nowrap overflow-x-auto scrollbar-hide gap-2 bg-slate-100 dark:bg-slate-900 p-1.5 rounded-xl border border-slate-200 dark:border-slate-800 w-full xl:w-max mt-4 sm:mt-0 self-end">
-              {esAdmin && <button onClick={() => setVistaAdmin('pendientes')} className={`px-5 py-2.5 text-sm font-bold rounded-lg whitespace-nowrap transition-all flex-grow sm:flex-grow-0 text-center ${vistaAdmin === 'pendientes' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Pendientes ({pendientesOrdenados.length})</button>}
-              <button onClick={() => setVistaAdmin('historial')} className={`px-5 py-2.5 text-sm font-bold rounded-lg whitespace-nowrap transition-all flex-grow sm:flex-grow-0 text-center ${vistaAdmin === 'historial' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Historial General</button>
-              {esAuditor && <button onClick={() => setVistaAdmin('auditoria')} className={`px-5 py-2.5 text-sm font-bold rounded-lg whitespace-nowrap transition-all flex-grow sm:flex-grow-0 text-center ${vistaAdmin === 'auditoria' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Diario de Auditoría</button>}
-              {esAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setModalOrdenEntregas({
-                    tipo: filtroDespacho === 'Delivery' ? 'Delivery' : 'Tienda',
-                    fechaIso: vistaAdmin === 'historial' && fechaInicio ? fechaInicio : hoyStr,
-                    pedidoId: null,
-                    incluirPendientes: vistaAdmin === 'pendientes'
-                  })}
-                  className="px-4 py-2.5 text-sm font-bold rounded-lg whitespace-nowrap transition-all flex items-center justify-center gap-1.5 text-purple-700 hover:bg-purple-100 dark:text-purple-300 dark:hover:bg-purple-900/40"
-                  title="Modificar número y orden de entregas Tienda / Delivery"
-                >
-                  <ArrowUpDown size={15} /> Ordenar Entregas
-                </button>
-              )}
-              {esAdmin && <a href="#recepcion" className="px-5 py-2.5 text-sm font-bold rounded-lg whitespace-nowrap transition-all flex items-center justify-center gap-2 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-400 dark:hover:bg-emerald-900/40"><Package size={16} /> Módulo Recepción</a>}
-            </div>
+            {esAdmin && (
+              <button
+                type="button"
+                onClick={() => setModalOrdenEntregas({
+                  tipo: filtroDespacho === 'Delivery' ? 'Delivery' : 'Tienda',
+                  fechaIso: vistaAdmin === 'historial' && fechaInicio ? fechaInicio : hoyStr,
+                  pedidoId: null,
+                  incluirPendientes: vistaAdmin === 'pendientes'
+                })}
+                className="px-3.5 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors flex items-center justify-center gap-1.5 bg-[#006398] hover:bg-[#004F7A] text-white shadow-sm"
+                title="Modificar número y orden de entregas Tienda / Delivery"
+              >
+                <ArrowUpDown size={14} /> Ordenar Entregas
+              </button>
+            )}
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 mb-5 border-b border-[#C3C6D1]/60 dark:border-[#26364A] overflow-x-auto">
+          {esAdmin && (
+            <button type="button" onClick={() => setVistaAdmin('pendientes')} className={`px-3.5 py-2 text-sm font-semibold whitespace-nowrap border-b-2 -mb-px transition-colors ${vistaAdmin === 'pendientes' ? 'border-[#003366] dark:border-[#93CCFF] text-[#003366] dark:text-[#93CCFF]' : 'border-transparent text-[#43474F] dark:text-slate-400 hover:text-[#0B1C30] dark:hover:text-slate-200'}`}>
+              Pendientes de Validar <span className="font-mono tabular-nums text-xs ml-1">({pendientesOrdenados.length})</span>
+            </button>
+          )}
+          <button type="button" onClick={() => setVistaAdmin('historial')} className={`px-3.5 py-2 text-sm font-semibold whitespace-nowrap border-b-2 -mb-px transition-colors ${vistaAdmin === 'historial' ? 'border-[#003366] dark:border-[#93CCFF] text-[#003366] dark:text-[#93CCFF]' : 'border-transparent text-[#43474F] dark:text-slate-400 hover:text-[#0B1C30] dark:hover:text-slate-200'}`}>
+            Historial General
+          </button>
+          {esAuditor && (
+            <button type="button" onClick={() => setVistaAdmin('auditoria')} className={`px-3.5 py-2 text-sm font-semibold whitespace-nowrap border-b-2 -mb-px transition-colors ${vistaAdmin === 'auditoria' ? 'border-[#003366] dark:border-[#93CCFF] text-[#003366] dark:text-[#93CCFF]' : 'border-transparent text-[#43474F] dark:text-slate-400 hover:text-[#0B1C30] dark:hover:text-slate-200'}`}>
+              Diario de Auditoría
+            </button>
+          )}
         </div>
 
         {vistaAdmin === 'historial' && (
@@ -1874,20 +1882,22 @@ export default function PanelAdmin({ perfil, config, pedidos, stock, db, appId, 
       )}
       {/* 🔢 MODAL REORDENAR ENTREGAS TIENDA / DELIVERY */}
       {esAdmin && modalOrdenEntregas && (
-        <ModalOrdenarEntregas
-          isOpen={Boolean(modalOrdenEntregas)}
-          onClose={() => setModalOrdenEntregas(null)}
-          pedidos={pedidos}
-          fechaInicialIso={modalOrdenEntregas.fechaIso}
-          tipoInicial={modalOrdenEntregas.tipo}
-          pedidoDestacadoId={modalOrdenEntregas.pedidoId}
-          incluirPendientesInicial={modalOrdenEntregas.incluirPendientes}
-          db={db}
-          appId={appId}
-          perfil={perfil}
-          loggear={loggear}
-          dialogs={dialogs}
-        />
+        <Suspense fallback={null}>
+          <ModalOrdenarEntregas
+            isOpen={Boolean(modalOrdenEntregas)}
+            onClose={() => setModalOrdenEntregas(null)}
+            pedidos={pedidos}
+            fechaInicialIso={modalOrdenEntregas.fechaIso}
+            tipoInicial={modalOrdenEntregas.tipo}
+            pedidoDestacadoId={modalOrdenEntregas.pedidoId}
+            incluirPendientesInicial={modalOrdenEntregas.incluirPendientes}
+            db={db}
+            appId={appId}
+            perfil={perfil}
+            loggear={loggear}
+            dialogs={dialogs}
+          />
+        </Suspense>
       )}
     </div>
   );

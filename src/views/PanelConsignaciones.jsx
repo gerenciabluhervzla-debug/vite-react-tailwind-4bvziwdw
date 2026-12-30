@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Briefcase, ClipboardList, Package, Search, XCircle, CheckCircle, Loader2, Archive, Wallet, StoreIcon, Truck, Bike, FileType, FileText, Image as ImageIcon, ShieldCheck, Ban } from 'lucide-react';
 import { Input, InputDark, StatusBadge } from '../components/ui';
 import ModalCatalogo from '../components/modals/ModalCatalogo';
-import { collection, onSnapshot, addDoc, doc, runTransaction, updateDoc } from 'firebase/firestore';
+import { collection, onSnapshot, addDoc, doc, runTransaction, updateDoc, query, orderBy, limit } from 'firebase/firestore';
 import { URL_GOOGLE_SCRIPT } from '../config/firebase';
 import { compressImage } from '../utils/image';
 import { ROLES } from '../config/constants';
@@ -36,12 +36,16 @@ export default function PanelConsignaciones({ perfil, catalogo, stock, db, appId
   const [formData, setFormData] = useState(defaultForm);
   const [mismoClienteRetira, setMismoClienteRetira] = useState(false);
 
-  // Escuchar consignaciones
+  // Escuchar consignaciones (consulta acotada para proteger ancho de banda y cuota Firestore)
   useEffect(() => {
-    const ref = collection(db, 'artifacts', appId, 'public', 'data', 'consignaciones');
+    const ref = query(
+      collection(db, 'artifacts', appId, 'public', 'data', 'consignaciones'),
+      orderBy('fechaEmision', 'desc'),
+      limit(200)
+    );
     const unsub = onSnapshot(ref, (snap) => {
         const data = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        data.sort((a, b) => b.fechaEmision - a.fechaEmision);
+        data.sort((a, b) => (b.fechaEmision || 0) - (a.fechaEmision || 0));
         setConsignaciones(data);
     });
     return () => unsub();

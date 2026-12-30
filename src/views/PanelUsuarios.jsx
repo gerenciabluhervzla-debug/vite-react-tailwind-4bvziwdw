@@ -72,17 +72,17 @@ export default function PanelUsuarios({ usuarios, db, appId, loggear, dialogs })
   };
 
   return (
-    <div className="flex flex-col gap-8 animate-in fade-in pb-10">
-      <div className="bg-white dark:bg-slate-800 p-8 rounded-[2rem] border border-slate-200 dark:border-slate-700 shadow-sm transition-colors">
-        <h2 className="text-2xl font-black mb-6 flex gap-3 items-center text-slate-800 dark:text-white">
-           <Users className="text-indigo-600 dark:text-indigo-400"/> Gestión de Accesos y Roles
+    <div className="flex flex-col gap-6 animate-in fade-in pb-10">
+      <div className="bg-white dark:bg-[#102034] p-5 md:p-6 rounded-xl border border-[#C3C6D1]/75 dark:border-[#26364A] shadow-card transition-colors">
+        <h2 className="font-display text-lg md:text-xl font-bold mb-5 flex gap-2.5 items-center text-[#0B1C30] dark:text-white">
+           <Users size={20} className="text-[#006398] dark:text-[#93CCFF]"/> Gestión de Accesos y Roles
         </h2>
-        <div className="overflow-x-auto rounded-xl border border-slate-100 dark:border-slate-700 shadow-sm">
+        <div className="overflow-x-auto rounded-lg border border-[#C3C6D1]/70 dark:border-[#26364A]">
           <table className="w-full text-left text-sm border-collapse min-w-[600px]">
             <thead>
-               <tr className="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400">
-                  <th className="p-4 border-b dark:border-slate-700 font-bold tracking-wide">Colaborador Registrado</th>
-                  <th className="p-4 border-b dark:border-slate-700 font-bold tracking-wide text-right">Asignación de Permisos</th>
+               <tr className="bg-[#EFF4FF] dark:bg-[#0B1C30] text-[#43474F] dark:text-slate-300 text-xs uppercase tracking-wider">
+                  <th className="p-3.5 border-b border-[#C3C6D1]/70 dark:border-[#26364A] font-semibold">Colaborador Registrado</th>
+                  <th className="p-3.5 border-b border-[#C3C6D1]/70 dark:border-[#26364A] font-semibold text-right">Asignación de Permisos</th>
                </tr>
             </thead>
             <tbody>

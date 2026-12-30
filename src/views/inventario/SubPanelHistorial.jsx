@@ -3,12 +3,6 @@ import { Calendar, FileDown, Search, Loader2, CheckCircle, SlidersHorizontal, Pa
 import { setDoc, doc, getDoc } from 'firebase/firestore';
 import { BRAND_LOGO } from '../../config/constants';
 import { obtenerEventosStockMovimiento } from '../../utils/movimientos';
-import {
-  generarHtmlExcelKardex,
-  generarHtmlPdfKardex,
-  descargarArchivoExcel,
-  abrirVentanaPdf
-} from '../../utils/movimientosExport';
 
 export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db, appId, loggear, dialogs, puedeEditar }) {
   const getHoyISO = () => {
@@ -245,13 +239,14 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
      }).filter(Boolean);
   };
 
-  const generarPDF = (filtrarCambios) => {
+  const generarPDF = async (filtrarCambios) => {
      setSoloCambios(filtrarCambios);
      const filas = construirFilasExportHistorial(filtrarCambios);
      if (filas.length === 0) {
        return dialogs?.alert?.('No hay registros para exportar en el filtro seleccionado.', 'Sin Datos');
      }
      try {
+       const { generarHtmlPdfKardex, abrirVentanaPdf } = await import('../../utils/movimientosExport');
        const html = generarHtmlPdfKardex({
          filas,
          almacen: activeTab,
@@ -269,12 +264,13 @@ export default function SubPanelHistorial({ lista, movimientos, pedidos = [], db
      }
   };
 
-  const generarExcelHistorial = (filtrarCambios = false) => {
+  const generarExcelHistorial = async (filtrarCambios = false) => {
      const filas = construirFilasExportHistorial(filtrarCambios);
      if (filas.length === 0) {
        return dialogs?.alert?.('No hay registros para exportar en el filtro seleccionado.', 'Sin Datos');
      }
      try {
+       const { generarHtmlExcelKardex, descargarArchivoExcel } = await import('../../utils/movimientosExport');
        const html = generarHtmlExcelKardex({
          filas,
          almacen: activeTab,

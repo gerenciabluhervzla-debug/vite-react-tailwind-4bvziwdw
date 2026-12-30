@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Truck, Clock, Printer, CheckSquare, AlertTriangle, Package, FileText, Camera, CheckCircle, Loader2, UploadCloud, Save, Download, FileSpreadsheet, CalendarDays, FileOutput, MessageSquare, ShieldCheck, Eye, X, Ban, Plus } from 'lucide-react';
-import { updateDoc, doc, addDoc, collection, onSnapshot, query, orderBy, setDoc, increment } from 'firebase/firestore';
+import { updateDoc, doc, addDoc, collection, onSnapshot, query, orderBy, limit, setDoc, increment } from 'firebase/firestore';
 import { URL_GOOGLE_SCRIPT } from '../config/firebase';
 import {
   compressImage,
@@ -11,7 +11,7 @@ import {
 import { ROLES, BRAND_LOGO, RIF_EMPRESA_TEALCA, esTealcaEnvioCredito } from '../config/constants';
 import { obtenerEventosStockMovimiento } from '../utils/movimientos';
 
-export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado, db, appId, loggear, dialogs, perfil, onCambiarFechaDespacho, onCargarPorFecha, onImprimirEtiquetas }) {
+export default function PanelDespacho({ pedidos, catalogo, stock, movimientosCompartidos, cambiarEstado, db, appId, loggear, dialogs, perfil, onCambiarFechaDespacho, onCargarPorFecha, onImprimirEtiquetas }) {
   const esAuditor = [ROLES.AUDITORIA, ROLES.ADMIN].includes(perfil?.role);
   const esAuditorPuro = perfil?.role === ROLES.AUDITORIA;
   const puedeAnular = [ROLES.ADMIN, ROLES.DESPACHO].includes(perfil?.role);
@@ -68,7 +68,8 @@ export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado,
   const [subiendo, setSubiendo] = useState({ id: null, field: null });
 
   const [cierres, setCierres] = useState([]);
-  const [movimientos, setMovimientos] = useState([]);
+  const [movimientosLocales, setMovimientosLocales] = useState([]);
+  const movimientos = movimientosCompartidos !== undefined ? movimientosCompartidos : movimientosLocales;
   const [conteoActivo, setConteoActivo] = useState(false);
   const [conteoFisico, setConteoFisico] = useState({});
   const [notasConteo, setNotasConteo] = useState({});
@@ -106,7 +107,11 @@ export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado,
   }, [pedidos]);
 
   useEffect(() => {
-    const qCierres = query(collection(db, 'artifacts', appId, 'public', 'data', 'cierres_inventario'), orderBy('timestamp', 'desc'));
+    const qCierres = query(
+      collection(db, 'artifacts', appId, 'public', 'data', 'cierres_inventario'),
+      orderBy('timestamp', 'desc'),
+      limit(90)
+    );
     const unsubCierres = onSnapshot(
       qCierres,
       (snap) => setCierres(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
@@ -115,11 +120,19 @@ export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado,
       }
     );
 
-    const qMovs = query(collection(db, 'artifacts', appId, 'public', 'data', 'movimientos'));
-    const unsubMovs = onSnapshot(qMovs, (snap) => setMovimientos(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
+    // Reutiliza movimientosCompartidos desde App.jsx; solo abre listener acotado si no viene inyectado
+    let unsubMovs = () => {};
+    if (movimientosCompartidos === undefined) {
+      const qMovs = query(
+        collection(db, 'artifacts', appId, 'public', 'data', 'movimientos'),
+        orderBy('fechaCreacion', 'desc'),
+        limit(250)
+      );
+      unsubMovs = onSnapshot(qMovs, (snap) => setMovimientosLocales(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
+    }
 
     return () => { unsubCierres(); unsubMovs(); };
-  }, [db, appId]);
+  }, [db, appId, movimientosCompartidos === undefined]);
 
   // =========================================================================
   // KARDEX PARAMETRIZADO — CORREGIDO
@@ -829,17 +842,17 @@ export default function PanelDespacho({ pedidos, catalogo, stock, cambiarEstado,
   }, [numeracionDiaria, onImprimirEtiquetas]);
 
   return (
-    <div className="bg-white dark:bg-slate-800 p-4 md:p-8 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-700 transition-colors">
+    <div className="bg-white dark:bg-[#102034] p-4 md:p-6 rounded-xl shadow-card border border-[#C3C6D1]/75 dark:border-[#26364A] transition-colors">
 
-      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-end mb-8 border-b border-slate-100 dark:border-slate-700 pb-4 gap-4">
+      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-end mb-6 border-b border-[#C3C6D1]/70 dark:border-[#26364A] pb-4 gap-4">
         <div className="w-full xl:w-auto">
-          <h2 className="text-2xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-3 mb-4"><Truck className="text-sky-600" /> Logística de Envíos Nacionales</h2>
+          <h2 className="font-display text-lg md:text-xl font-bold text-[#0B1C30] dark:text-white flex items-center gap-2.5 mb-3"><Truck size={20} className="text-[#006398] dark:text-[#93CCFF]" /> Logística de Envíos Nacionales</h2>
 
-          <div className="flex bg-slate-100 dark:bg-slate-900 p-1.5 rounded-xl w-full md:w-max overflow-x-auto scrollbar-hide">
-            {!esAuditorPuro && <button onClick={() => setVistaDespacho('pendientes')} className={`px-4 py-2 text-sm font-bold rounded-lg whitespace-nowrap transition-colors ${vistaDespacho === 'pendientes' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Por Empacar ({pedidosValidados.length})</button>}
-            {!esAuditorPuro && <button onClick={() => setVistaDespacho('historial')} className={`px-4 py-2 text-sm font-bold rounded-lg whitespace-nowrap transition-colors ${vistaDespacho === 'historial' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Enviados</button>}
-            {!esAuditorPuro && puedeHacerCierre && <button onClick={() => setVistaDespacho('inventario')} className={`px-4 py-2 text-sm font-bold rounded-lg whitespace-nowrap transition-colors ${vistaDespacho === 'inventario' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>Cierre Físico</button>}
-            <button onClick={() => setVistaDespacho('historial_cierres')} className={`px-4 py-2 text-sm font-bold rounded-lg whitespace-nowrap transition-colors ${vistaDespacho === 'historial_cierres' ? 'bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-400 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>{esAuditorPuro ? 'Auditar Cierres' : 'Historial de Cierres'}</button>
+          <div className="flex bg-[#EFF4FF] dark:bg-[#0B1C30] p-1 rounded-lg border border-[#C3C6D1]/70 dark:border-[#26364A] w-full md:w-max overflow-x-auto">
+            {!esAuditorPuro && <button type="button" onClick={() => setVistaDespacho('pendientes')} className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${vistaDespacho === 'pendientes' ? 'bg-[#001E40] dark:bg-[#006398] text-white shadow-sm' : 'text-[#43474F] dark:text-slate-300 hover:text-[#0B1C30] dark:hover:text-white'}`}>Por Empacar <span className="font-mono tabular-nums ml-1">({pedidosValidados.length})</span></button>}
+            {!esAuditorPuro && <button type="button" onClick={() => setVistaDespacho('historial')} className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${vistaDespacho === 'historial' ? 'bg-[#001E40] dark:bg-[#006398] text-white shadow-sm' : 'text-[#43474F] dark:text-slate-300 hover:text-[#0B1C30] dark:hover:text-white'}`}>Enviados</button>}
+            {!esAuditorPuro && puedeHacerCierre && <button type="button" onClick={() => setVistaDespacho('inventario')} className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${vistaDespacho === 'inventario' ? 'bg-[#001E40] dark:bg-[#006398] text-white shadow-sm' : 'text-[#43474F] dark:text-slate-300 hover:text-[#0B1C30] dark:hover:text-white'}`}>Cierre Físico</button>}
+            <button type="button" onClick={() => setVistaDespacho('historial_cierres')} className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${vistaDespacho === 'historial_cierres' ? 'bg-[#001E40] dark:bg-[#006398] text-white shadow-sm' : 'text-[#43474F] dark:text-slate-300 hover:text-[#0B1C30] dark:hover:text-white'}`}>{esAuditorPuro ? 'Auditar Cierres' : 'Historial de Cierres'}</button>
           </div>
         </div>
 

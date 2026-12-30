@@ -244,56 +244,57 @@ export default function PublicPortal({ catalogo, stock, config, db, appId, dialo
   };
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] dark:bg-slate-900 transition-colors text-slate-800 dark:text-slate-100 pb-20">
-      <header className="sticky top-0 z-40 bg-white/80 dark:bg-slate-950/80 backdrop-blur-lg border-b border-slate-200 dark:border-slate-800 px-4 py-3 flex justify-between items-center shadow-sm">
-        <button onClick={onBack} className="p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors">
-          <ArrowLeft size={24} />
+    <div className="min-h-screen bg-[#F8F9FF] dark:bg-[#031427] transition-colors text-[#0B1C30] dark:text-[#D3E4FE] pb-20">
+      <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#0B1C30]/95 backdrop-blur-sm border-b border-[#C3C6D1]/70 dark:border-[#1B2B3F] px-4 py-3 flex justify-between items-center shadow-card">
+        <button type="button" onClick={onBack} className="p-2 text-[#43474F] dark:text-slate-300 hover:bg-[#EFF4FF] dark:hover:bg-[#1B2B3F] rounded-lg transition-colors">
+          <ArrowLeft size={20} />
         </button>
-        <img src={BRAND_LOGO} alt="Bluher" className="h-8 object-contain dark:invert" />
+        <img src={BRAND_LOGO} alt="Bluher" className="h-8 object-contain logo-bluher" />
         <div className="flex gap-2">
-          <button onClick={() => setDarkMode(!darkMode)} className="p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors">
-            {darkMode ? <Sun size={20}/> : <Moon size={20}/>}
+          <button type="button" onClick={() => setDarkMode(!darkMode)} className="p-2 text-[#003366] dark:text-[#93CCFF] hover:bg-[#EFF4FF] dark:hover:bg-[#1B2B3F] rounded-lg transition-colors">
+            {darkMode ? <Sun size={18}/> : <Moon size={18}/>}
           </button>
-          <button onClick={() => setIsCartOpen(true)} className="p-2 text-sky-600 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-900/30 rounded-full relative transition-colors">
-            <ShoppingCart size={24}/>
-            {totalItems > 0 && <span className="absolute top-0 right-0 bg-red-500 text-white text-[10px] font-black w-4 h-4 flex items-center justify-center rounded-full animate-bounce">{totalItems}</span>}
+          <button type="button" onClick={() => setIsCartOpen(true)} className="p-2 text-[#003366] dark:text-[#93CCFF] hover:bg-[#EFF4FF] dark:hover:bg-[#1B2B3F] rounded-lg relative transition-colors">
+            <ShoppingCart size={20}/>
+            {totalItems > 0 && <span className="absolute -top-0.5 -right-0.5 bg-[#BF0715] text-white font-mono tabular-nums text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded-full">{totalItems}</span>}
           </button>
         </div>
       </header>
 
       {isGlobalDiscountActive && (
-         <div className="bg-gradient-to-r from-pink-500 to-purple-600 text-white text-center py-2 px-4 font-bold text-xs sm:text-sm animate-pulse shadow-md">
+         <div className="bg-[#006398] text-white text-center py-2 px-4 font-semibold text-xs sm:text-sm">
             ¡APROVECHA EL {globalDiscountPercent}% DE DESCUENTO EN TODA LA TIENDA HASTA EL {config.descuentoGlobalFin}!
          </div>
       )}
 
-      <div className="bg-[#003366] text-white py-12 px-4 text-center border-b-4 border-sky-400">
-        <Store size={48} className="mx-auto mb-4 opacity-50" />
-        <h1 className="text-3xl md:text-4xl font-black mb-2 uppercase tracking-tighter">Tienda Oficial Bluher</h1>
-        <p className="text-sky-200 text-sm md:text-base font-medium max-w-lg mx-auto">Selecciona tus productos profesionales. Tasa de cálculo de hoy: <b>{tasa} Bs/$</b></p>
+      <div className="bg-[#003366] dark:bg-[#0B1C30] text-white py-10 px-4 text-center border-b border-sky-700/40">
+        <Store size={38} className="mx-auto mb-3 text-sky-300" />
+        <h1 className="font-display text-2xl md:text-3xl font-bold mb-1.5 tracking-tight">Tienda Oficial Bluher</h1>
+        <p className="text-sky-200 text-sm font-medium max-w-lg mx-auto">Selecciona tus productos profesionales · Tasa de cálculo hoy: <b className="font-mono tabular-nums text-white">Bs. {tasa}</b></p>
       </div>
 
-      <div className="max-w-6xl mx-auto px-4 mt-8">
-        <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-700 transition-colors">
-          <div className="relative mb-6">
-            <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
-              <Search size={20} />
+      <div className="max-w-6xl mx-auto px-4 mt-6">
+        <div className="bg-white dark:bg-[#102034] p-4 md:p-5 rounded-xl shadow-card border border-[#C3C6D1]/75 dark:border-[#26364A] transition-colors">
+          <div className="relative mb-4">
+            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+              <Search size={18} />
             </div>
             <input 
               type="text" 
               placeholder="¿Qué producto estás buscando hoy?" 
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-12 pr-4 py-4 rounded-2xl bg-[#f0f4f8] dark:bg-slate-900 border-2 border-transparent focus:border-sky-500 outline-none text-slate-800 dark:text-white font-bold transition-all"
+              className="w-full pl-10 pr-4 py-3 rounded-lg bg-[#F8F9FF] dark:bg-[#0B1C30] border border-[#C3C6D1] dark:border-[#26364A] focus:border-[#006398] dark:focus:border-[#93CCFF] outline-none text-[#0B1C30] dark:text-white text-sm font-medium transition-colors"
             />
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1.5">
             {categoriasDisponibles.map(cat => (
               <button 
+                type="button"
                 key={cat} 
                 onClick={() => setSelectedCategory(cat)}
-                className={`px-5 py-2.5 rounded-xl text-sm font-bold transition-all duration-300 ${selectedCategory === cat ? 'bg-[#003366] dark:bg-sky-600 text-white shadow-md hover:-translate-y-0.5' : 'bg-[#f0f4f8] dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'}`}
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${selectedCategory === cat ? 'bg-[#001E40] dark:bg-[#006398] text-white shadow-sm' : 'bg-[#EFF4FF] dark:bg-[#0B1C30] text-[#43474F] dark:text-slate-300 hover:bg-[#DCE9FF] dark:hover:bg-[#1B2B3F]'}`}
               >
                 {cat}
               </button>

@@ -3,12 +3,6 @@ import { AlertTriangle, MessageSquare, TrendingDown, TrendingUp, ArrowRightLeft,
 import { setDoc, doc } from 'firebase/firestore';
 import { BRAND_LOGO } from '../../config/constants';
 import { obtenerEventosStockMovimiento } from '../../utils/movimientos';
-import {
-  generarHtmlExcelKardex,
-  generarHtmlPdfKardex,
-  descargarArchivoExcel,
-  abrirVentanaPdf
-} from '../../utils/movimientosExport';
 
 export default function SubPanelStock({ lista, notas, stock, movimientos, pedidos = [], db, appId, puedeEditar, loggear, dialogs }) {
   const [localStock, setLocalStock] = useState({});
@@ -186,10 +180,11 @@ export default function SubPanelStock({ lista, notas, stock, movimientos, pedido
     });
   };
 
-  const exportarStockExcel = () => {
+  const exportarStockExcel = async () => {
     const filas = construirFilasExportStock();
     if (filas.length === 0) return dialogs?.alert?.('No hay productos para exportar.', 'Sin Datos');
     try {
+      const { generarHtmlExcelKardex, descargarArchivoExcel } = await import('../../utils/movimientosExport');
       const html = generarHtmlExcelKardex({
         filas,
         almacen: activeTab,
@@ -206,10 +201,11 @@ export default function SubPanelStock({ lista, notas, stock, movimientos, pedido
     }
   };
 
-  const exportarStockPdf = () => {
+  const exportarStockPdf = async () => {
     const filas = construirFilasExportStock();
     if (filas.length === 0) return dialogs?.alert?.('No hay productos para exportar.', 'Sin Datos');
     try {
+      const { generarHtmlPdfKardex, abrirVentanaPdf } = await import('../../utils/movimientosExport');
       const html = generarHtmlPdfKardex({
         filas,
         almacen: activeTab,

@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { ShoppingCart, ClipboardList, Clock, Store, Link, AlertTriangle, Sparkles, Loader2, Gift, Package, Search, CheckCircle, FileText, XCircle, MessageCircle, ShieldCheck, Percent, FileType, Ban, MessageSquare, Truck, StoreIcon, Bike, DollarSign, Calculator } from 'lucide-react';
-import { Input, InputDark, StatusBadge } from '../components/ui';
-import ModalCatalogo from '../components/modals/ModalCatalogo';
-import CotizacionRapida from '../components/ventas/CotizacionRapida';
+import { Input, InputDark, StatusBadge, ViewSkeleton } from '../components/ui';
 import SelectorZonaDelivery from '../components/ventas/SelectorZonaDelivery';
 import { DEFAULT_ZONAS_DELIVERY } from '../utils/zonasDelivery';
+
+const ModalCatalogo = lazy(() => import('../components/modals/ModalCatalogo'));
+const CotizacionRapida = lazy(() => import('../components/ventas/CotizacionRapida'));
 import { updateDoc, doc, addDoc, collection } from 'firebase/firestore';
 import { WORKER_GEMINI_URL, URL_GOOGLE_SCRIPT } from '../config/firebase';
 import { compressImage, fileToBase64, obtenerFotosProductosPedido } from '../utils/image';
@@ -69,10 +70,24 @@ export default function PanelVentas({
   const [zonaDeliveryVenta, setZonaDeliveryVenta] = useState(null);
   const [cotizacionOrigenId, setCotizacionOrigenId] = useState(null);
   const [borradoresRefreshKey, setBorradoresRefreshKey] = useState(0);
+  const [cotizacionMontada, setCotizacionMontada] = useState(false);
 
-  const pedidosWeb = pedidos.filter(p => p.esPublico && p.status === 'Por Pagar / Cotización');
-  const enEspera = pedidos.filter(p => p.status === 'En Espera (Sin Stock)');
-  const pedidosRechazados = pedidos.filter(p => p.status === 'Rechazado' && !p.esPublico);
+  useEffect(() => {
+    if (vista === 'cotizacion') setCotizacionMontada(true);
+  }, [vista]);
+
+  const { pedidosWeb, enEspera, pedidosRechazados } = useMemo(() => {
+    const web = [];
+    const espera = [];
+    const rechazados = [];
+    for (let i = 0; i < pedidos.length; i++) {
+      const p = pedidos[i];
+      if (p.esPublico && p.status === 'Por Pagar / Cotización') web.push(p);
+      if (p.status === 'En Espera (Sin Stock)') espera.push(p);
+      if (p.status === 'Rechazado' && !p.esPublico) rechazados.push(p);
+    }
+    return { pedidosWeb: web, enEspera: espera, pedidosRechazados: rechazados };
+  }, [pedidos]);
 
   const fechaHoy = new Date().toLocaleDateString('es-VE');
   const tasaActualizadaHoy = config?.ultimaActualizacion === fechaHoy;
@@ -812,24 +827,110 @@ export default function PanelVentas({
   };
 
   return (
-    <div className="bg-white dark:bg-slate-800 p-4 md:p-8 rounded-3xl border dark:border-slate-700 shadow-sm transition-colors">
-      <div className="flex flex-wrap gap-4 mb-8 border-b dark:border-slate-700 pb-2 overflow-x-auto">
-        {puedeCrear && <button onClick={() => { setVista('nuevo'); if (editId) cancelarEdicion(); }} className={`pb-3 font-black text-xs uppercase tracking-widest transition-colors ${vista === 'nuevo' ? 'text-sky-600 border-b-2 border-sky-600' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'}`}><ShoppingCart size={18} className="inline mr-1" /> {editId ? 'Corrigiendo' : 'Registrar'}</button>}
-
-        {puedeCrear && <button onClick={() => setVista('cotizacion')} className={`pb-3 font-black text-xs uppercase tracking-widest transition-colors ${vista === 'cotizacion' ? 'text-emerald-600 border-b-2 border-emerald-600' : 'text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400'}`}><Calculator size={18} className="inline mr-1" /> Cotización Rápida</button>}
-
-        <button onClick={() => setVista('historial')} className={`pb-3 font-black text-xs uppercase tracking-widest transition-colors ${vista === 'historial' ? 'text-sky-600 border-b-2 border-sky-600' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'}`}><ClipboardList size={18} className="inline mr-1" /> Historial</button>
-
-        {puedeCrear && <button onClick={() => setVista('espera')} className={`pb-3 font-black text-xs uppercase tracking-widest transition-colors ${vista === 'espera' ? 'text-amber-500 border-b-2 border-amber-500' : 'text-slate-400 hover:text-amber-500'}`}><Clock size={18} className="inline mr-1" /> Espera ({enEspera.length})</button>}
-        {puedeCrear && pedidosRechazados.length > 0 && (
-          <button onClick={() => setVista('rechazados')} className={`pb-3 font-black text-xs uppercase tracking-widest transition-colors relative ${vista === 'rechazados' ? 'text-red-600 border-b-2 border-red-600' : 'text-slate-400 hover:text-red-500'}`}>
-            <AlertTriangle size={18} className="inline mr-1" /> Rechazados
-            <span className="ml-1 bg-red-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full">{pedidosRechazados.length}</span>
+    <div className="bg-white dark:bg-[#102034] p-4 md:p-6 rounded-xl border border-[#C3C6D1]/75 dark:border-[#26364A] shadow-card transition-colors">
+      <div className="flex flex-wrap items-center gap-1.5 mb-6 border-b border-[#C3C6D1]/70 dark:border-[#26364A] overflow-x-auto">
+        {puedeCrear && (
+          <button
+            type="button"
+            onClick={() => { setVista('nuevo'); if (editId) cancelarEdicion(); }}
+            className={`flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap border-b-2 -mb-px transition-colors ${
+              vista === 'nuevo'
+                ? 'border-[#003366] dark:border-[#93CCFF] text-[#003366] dark:text-[#93CCFF]'
+                : 'border-transparent text-[#43474F] dark:text-slate-400 hover:text-[#0B1C30] dark:hover:text-slate-200'
+            }`}
+          >
+            <ShoppingCart size={16} /> {editId ? 'Corrigiendo Pedido' : 'Nuevo Pedido'}
           </button>
         )}
-        {puedeCrear && <button onClick={() => setVista('web')} className={`pb-3 font-black text-xs uppercase tracking-widest transition-colors ${vista === 'web' ? 'text-emerald-500 border-b-2 border-emerald-500' : 'text-slate-400 hover:text-emerald-500'}`}><Store size={18} className="inline mr-1" /> Web ({pedidosWeb.length})</button>}
 
-        <button onClick={copiarLinkTienda} className="pb-3 font-black text-xs uppercase tracking-widest transition-colors text-slate-400 hover:text-sky-600 ml-auto"><Link size={18} className="inline mr-1" /> Link Tienda</button>
+        {puedeCrear && (
+          <button
+            type="button"
+            onClick={() => setVista('cotizacion')}
+            className={`flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap border-b-2 -mb-px transition-colors ${
+              vista === 'cotizacion'
+                ? 'border-[#006C4A] dark:border-[#68DBA9] text-[#006C4A] dark:text-[#68DBA9]'
+                : 'border-transparent text-[#43474F] dark:text-slate-400 hover:text-[#006C4A] dark:hover:text-[#68DBA9]'
+            }`}
+          >
+            <Calculator size={16} /> Cotización Rápida
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setVista('historial')}
+          className={`flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap border-b-2 -mb-px transition-colors ${
+            vista === 'historial'
+              ? 'border-[#003366] dark:border-[#93CCFF] text-[#003366] dark:text-[#93CCFF]'
+              : 'border-transparent text-[#43474F] dark:text-slate-400 hover:text-[#0B1C30] dark:hover:text-slate-200'
+          }`}
+        >
+          <ClipboardList size={16} /> Historial
+        </button>
+
+        {puedeCrear && (
+          <button
+            type="button"
+            onClick={() => setVista('espera')}
+            className={`flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap border-b-2 -mb-px transition-colors ${
+              vista === 'espera'
+                ? 'border-[#904D00] dark:border-[#FFB77D] text-[#904D00] dark:text-[#FFB77D]'
+                : 'border-transparent text-[#43474F] dark:text-slate-400 hover:text-[#904D00] dark:hover:text-[#FFB77D]'
+            }`}
+          >
+            <Clock size={16} /> Espera
+            {enEspera.length > 0 && (
+              <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-full bg-[#FFDCC3] text-[#2F1500] dark:bg-[#6E3900] dark:text-[#FFDCC3]">
+                {enEspera.length}
+              </span>
+            )}
+          </button>
+        )}
+
+        {puedeCrear && pedidosRechazados.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setVista('rechazados')}
+            className={`flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap border-b-2 -mb-px transition-colors ${
+              vista === 'rechazados'
+                ? 'border-[#BF0715] dark:border-[#FFB4AB] text-[#BF0715] dark:text-[#FFB4AB]'
+                : 'border-transparent text-[#BF0715]/80 dark:text-[#FFB4AB]/80 hover:text-[#BF0715]'
+            }`}
+          >
+            <AlertTriangle size={16} /> Rechazados
+            <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-full bg-[#BF0715] text-white">
+              {pedidosRechazados.length}
+            </span>
+          </button>
+        )}
+
+        {puedeCrear && (
+          <button
+            type="button"
+            onClick={() => setVista('web')}
+            className={`flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap border-b-2 -mb-px transition-colors ${
+              vista === 'web'
+                ? 'border-[#006398] dark:border-[#93CCFF] text-[#006398] dark:text-[#93CCFF]'
+                : 'border-transparent text-[#43474F] dark:text-slate-400 hover:text-[#006398]'
+            }`}
+          >
+            <Store size={16} /> Pedidos Web
+            {pedidosWeb.length > 0 && (
+              <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-full bg-[#CCE5FF] text-[#001D31] dark:bg-[#004B73] dark:text-[#CCE5FF]">
+                {pedidosWeb.length}
+              </span>
+            )}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={copiarLinkTienda}
+          className="ml-auto mb-1.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#C3C6D1] dark:border-[#26364A] bg-[#EFF4FF] dark:bg-[#0B1C30] text-xs font-semibold text-[#003366] dark:text-[#93CCFF] hover:bg-[#DCE9FF] dark:hover:bg-[#1B2B3F] transition-colors whitespace-nowrap"
+        >
+          <Link size={14} /> Copiar Link Tienda
+        </button>
       </div>
 
       {/* Recordatorio de Lunes para seguimiento de cobranza */}
@@ -863,26 +964,28 @@ export default function PanelVentas({
           </div>
         </div>
       )}
-      {puedeCrear && (
+      {puedeCrear && cotizacionMontada && (
         <div className={vista === 'cotizacion' ? '' : 'hidden'}>
-          <CotizacionRapida
-            catalogo={catalogo}
-            stock={stock}
-            config={config}
-            zonasDelivery={zonasDelivery}
-            perfil={perfil}
-            loggear={loggear}
-            pedidos={pedidos}
-            db={db}
-            appId={appId}
-            tasaActualizadaHoy={tasaActualizadaHoy}
-            isGlobalDiscountActive={isGlobalDiscountActive}
-            globalDiscountPercent={globalDiscountPercent}
-            dialogs={dialogs}
-            onPasarAVenta={cargarCotizacionEnVenta}
-            onPedidosHistoricosEncontrados={onPedidosHistoricosEncontrados}
-            borradoresRefreshKey={borradoresRefreshKey}
-          />
+          <Suspense fallback={<ViewSkeleton label="Cargando Cotización Rápida..." />}>
+            <CotizacionRapida
+              catalogo={catalogo}
+              stock={stock}
+              config={config}
+              zonasDelivery={zonasDelivery}
+              perfil={perfil}
+              loggear={loggear}
+              pedidos={pedidos}
+              db={db}
+              appId={appId}
+              tasaActualizadaHoy={tasaActualizadaHoy}
+              isGlobalDiscountActive={isGlobalDiscountActive}
+              globalDiscountPercent={globalDiscountPercent}
+              dialogs={dialogs}
+              onPasarAVenta={cargarCotizacionEnVenta}
+              onPedidosHistoricosEncontrados={onPedidosHistoricosEncontrados}
+              borradoresRefreshKey={borradoresRefreshKey}
+            />
+          </Suspense>
         </div>
       )}
       {vista === 'nuevo' && puedeCrear && (
@@ -910,17 +1013,43 @@ export default function PanelVentas({
             </div>
           )}
           {!editId && (
-            <div className="mb-8 bg-gradient-to-r from-sky-50 to-blue-50 dark:from-sky-900/20 dark:to-blue-900/20 p-6 rounded-2xl border border-sky-100 dark:border-sky-800 shadow-sm">
-              <h3 className="text-sky-900 dark:text-sky-300 font-bold mb-3 flex items-center gap-2"><Sparkles size={20} className="text-sky-600 dark:text-sky-400" /> Asistente de IA Bluher</h3>
-              <div className="flex flex-col md:flex-row gap-4">
-                <textarea className="flex-1 p-4 border border-sky-200/60 dark:border-sky-700 rounded-xl text-sm resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none transition-all shadow-inner bg-white/80 dark:bg-slate-800/80 dark:text-white" rows={2} placeholder="Pega aquí el mensaje del cliente (WhatsApp)..." value={textoCrudo} onChange={(e) => setTextoCrudo(e.target.value)}></textarea>
+            <div className="mb-6 bg-[#EFF4FF] dark:bg-[#0B1C30] p-4 md:p-5 rounded-xl border border-[#006398]/30 dark:border-[#26364A] shadow-card">
+              <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
+                <h3 className="font-display text-[#003366] dark:text-[#93CCFF] font-bold text-sm flex items-center gap-2">
+                  <span className="p-1.5 rounded-lg bg-[#003366] dark:bg-[#006398] text-white">
+                    <Sparkles size={15} />
+                  </span>
+                  Asistente de IA Bluher — Autocompletar Pedido
+                </h3>
+                <span className="text-[11px] font-medium text-[#43474F] dark:text-slate-400">
+                  Pega el mensaje de WhatsApp y extrae cliente, dirección, courier y pago
+                </span>
+              </div>
+              <div className="flex flex-col md:flex-row gap-3">
+                <textarea
+                  className="flex-1 p-3 border border-[#C3C6D1] dark:border-[#26364A] rounded-lg text-sm resize-none focus:ring-2 focus:ring-[#006398]/20 focus:border-[#006398] dark:focus:border-[#93CCFF] outline-none transition-all bg-white dark:bg-[#102034] text-[#0B1C30] dark:text-[#D3E4FE] placeholder:text-slate-400"
+                  rows={2}
+                  placeholder="Pega aquí el mensaje del cliente (WhatsApp)..."
+                  value={textoCrudo}
+                  onChange={(e) => setTextoCrudo(e.target.value)}
+                />
 
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => setTextoCrudo('')} disabled={analizando || !textoCrudo} className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-3 px-4 rounded-xl shadow-sm disabled:opacity-50 transition-all flex items-center justify-center">
+                <div className="flex gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setTextoCrudo('')}
+                    disabled={analizando || !textoCrudo}
+                    className="bg-white dark:bg-[#102034] hover:bg-slate-100 dark:hover:bg-[#1B2B3F] text-[#43474F] dark:text-slate-300 border border-[#C3C6D1] dark:border-[#26364A] font-semibold py-2.5 px-3.5 rounded-lg text-xs disabled:opacity-45 transition-all flex items-center justify-center"
+                  >
                     Limpiar
                   </button>
-                  <button type="button" onClick={analizarConGemini} disabled={analizando || !textoCrudo} className="bg-sky-600 hover:bg-sky-700 text-white font-bold py-3 px-6 rounded-xl shadow-md disabled:opacity-50 transition-all hover:shadow-lg flex items-center justify-center min-w-[140px]">
-                    {analizando ? <Loader2 className="animate-spin" size={20} /> : 'Autocompletar'}
+                  <button
+                    type="button"
+                    onClick={analizarConGemini}
+                    disabled={analizando || !textoCrudo}
+                    className="bg-[#001E40] hover:bg-[#003366] dark:bg-[#006398] dark:hover:bg-[#0284C7] text-white font-semibold py-2.5 px-5 rounded-lg shadow-sm disabled:opacity-45 transition-all flex items-center justify-center gap-2 min-w-[155px] text-xs"
+                  >
+                    {analizando ? <Loader2 className="animate-spin" size={16} /> : <><Sparkles size={15} /> Autocompletar</>}
                   </button>
                 </div>
               </div>
@@ -1244,11 +1373,11 @@ export default function PanelVentas({
               </div>
             )}
 
-            <div className={`md:col-span-2 p-8 rounded-3xl shadow-inner grid grid-cols-1 md:grid-cols-4 gap-6 transition-colors ${formData.esRegalo ? 'bg-purple-900/20 border-2 border-purple-500 text-purple-300' : 'bg-[#003366] dark:bg-slate-950 text-white'}`}>
-              <div className="flex flex-col"><InputDark disabled={['ZELLE', 'BINANCE'].includes(formData.moneda)} type="number" step="0.01" label="Tasa Aplicada (Bs/$)" value={formData.tasa} onChange={(e) => setFormData({ ...formData, tasa: e.target.value })} required placeholder="Ej: 45.20" /></div>
+            <div className={`md:col-span-2 p-5 md:p-6 rounded-xl border grid grid-cols-1 md:grid-cols-4 gap-5 transition-colors ${formData.esRegalo ? 'bg-purple-950/30 border-purple-500/60 text-purple-200' : 'bg-[#001E40] dark:bg-[#0B1C30] border-[#003366] dark:border-[#26364A] text-white'}`}>
+              <div className="flex flex-col"><InputDark mono disabled={['ZELLE', 'BINANCE'].includes(formData.moneda)} type="number" step="0.01" label="Tasa Aplicada (Bs/$)" value={formData.tasa} onChange={(e) => setFormData({ ...formData, tasa: e.target.value })} required placeholder="Ej: 45.20" /></div>
               <div className="flex flex-col">
-                <label className="text-[10px] font-black uppercase text-slate-300 mb-1.5 ml-2 transition-colors">Moneda de Pago</label>
-                <select value={formData.moneda} onChange={(e) => setFormData({ ...formData, moneda: e.target.value })} required className={`p-3.5 border-2 rounded-2xl bg-slate-800 outline-none focus:border-sky-400 transition-colors font-bold cursor-pointer shadow-inner ${!formData.moneda ? 'border-amber-500 text-slate-400' : 'border-slate-700 text-white'}`}>
+                <label className="text-[11px] font-semibold uppercase tracking-wide text-sky-200/80 mb-1.5 ml-0.5 transition-colors">Moneda de Pago</label>
+                <select value={formData.moneda} onChange={(e) => setFormData({ ...formData, moneda: e.target.value })} required className={`px-3 py-2.5 text-sm border rounded-lg bg-[#00264D] dark:bg-[#102034] outline-none focus:border-sky-400 transition-colors font-semibold cursor-pointer ${!formData.moneda ? 'border-amber-400 text-sky-200/60' : 'border-sky-700/60 dark:border-[#26364A] text-white'}`}>
                   <option value="" disabled>Seleccionar...</option>
                   <option value="USD">Dólares (Efectivo / Panamá)</option>
                   <option value="ZELLE">Zelle (USD Directo)</option>
@@ -1257,10 +1386,10 @@ export default function PanelVentas({
                 </select>
               </div>
               <div className="flex flex-col relative">
-                <InputDark type="number" step="0.01" label={formData.esAbono ? "Monto del Abono / Pago" : "Monto Recibido Inicial"} value={formData.montoPago} onChange={(e) => setFormData({ ...formData, montoPago: e.target.value })} required placeholder="Ej: 30.50" />
+                <InputDark mono type="number" step="0.01" label={formData.esAbono ? "Monto del Abono / Pago" : "Monto Recibido Inicial"} value={formData.montoPago} onChange={(e) => setFormData({ ...formData, montoPago: e.target.value })} required placeholder="Ej: 30.50" />
 
                 {formData.tasa && formData.montoPago && formData.moneda && (
-                  <span className="text-xs text-sky-400 font-bold absolute -bottom-5 left-2">
+                  <span className="text-[11px] font-mono tabular-nums text-sky-300 font-semibold mt-1.5 ml-0.5">
                     {formData.moneda === 'ZELLE'
                       ? 'Pago directo vía Zelle (Sin Bs)'
                       : formData.moneda === 'BINANCE'
@@ -1275,16 +1404,16 @@ export default function PanelVentas({
               <InputDark label="Referencia / Banco" value={formData.referencia} onChange={(e) => setFormData({ ...formData, referencia: e.target.value })} required placeholder="Ej. 1234 Banesco" />
 
               {!formData.esRegalo && !formData.esAbono && (
-                <div className="md:col-span-4 mt-2 border-t border-slate-700 pt-6 grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <InputDark type="number" step="0.01" label="Añadir Descuento Asesor (%)" value={formData.descuentoPorcentaje} onChange={(e) => setFormData({ ...formData, descuentoPorcentaje: e.target.value })} placeholder="Ej: 5" />
-                  <InputDark type="number" step="0.01" label="Crédito / Monto Regalo a Favor ($)" value={formData.montoCreditoRegalo} onChange={(e) => setFormData({ ...formData, montoCreditoRegalo: e.target.value })} placeholder="Ej: 20.00" />
+                <div className="md:col-span-4 mt-1 border-t border-white/10 pt-5 grid grid-cols-1 md:grid-cols-2 gap-5">
+                  <InputDark mono type="number" step="0.01" label="Añadir Descuento Asesor (%)" value={formData.descuentoPorcentaje} onChange={(e) => setFormData({ ...formData, descuentoPorcentaje: e.target.value })} placeholder="Ej: 5" />
+                  <InputDark mono type="number" step="0.01" label="Crédito / Monto Regalo a Favor ($)" value={formData.montoCreditoRegalo} onChange={(e) => setFormData({ ...formData, montoCreditoRegalo: e.target.value })} placeholder="Ej: 20.00" />
                 </div>
               )}
             </div>
 
-            <div className="md:col-span-2 mt-4">
-              <button type="submit" disabled={enviando || (!tasaActualizadaHoy && !editId)} className={`w-full text-white font-black py-5 rounded-3xl shadow-2xl flex justify-center items-center gap-3 text-lg transition-all tracking-widest uppercase ${editId ? 'bg-amber-600 hover:bg-amber-700 hover:scale-[1.02]' : 'bg-sky-600 hover:bg-sky-700 hover:scale-[1.02]'} disabled:bg-slate-400 disabled:hover:scale-100 dark:disabled:bg-slate-700`}>
-                {enviando ? <Loader2 className="animate-spin" /> : <><CheckCircle size={24} /> {editId ? 'Actualizar y Reenviar Pedido' : (formData.esAbono ? 'Registrar Abono a Consignación' : 'Procesar Orden de Venta')}</>}
+            <div className="md:col-span-2 mt-2">
+              <button type="submit" disabled={enviando || (!tasaActualizadaHoy && !editId)} className={`w-full text-white font-display font-bold py-3.5 rounded-xl shadow-md flex justify-center items-center gap-2.5 text-base transition-all ${editId ? 'bg-[#904D00] hover:bg-[#7A4000]' : 'bg-[#001E40] hover:bg-[#003366] dark:bg-[#006398] dark:hover:bg-[#0284C7]'} disabled:bg-slate-400 dark:disabled:bg-slate-700`}>
+                {enviando ? <Loader2 className="animate-spin" size={20} /> : <><CheckCircle size={20} /> {editId ? 'Actualizar y Reenviar Pedido' : (formData.esAbono ? 'Registrar Abono a Consignación' : 'Procesar Orden de Venta')}</>}
               </button>
             </div>
           </form>
@@ -1743,38 +1872,42 @@ export default function PanelVentas({
           )}
         </div>
       )}
-      <ModalCatalogo
-        catalogo={catalogo}
-        stock={stock}
-        isOpen={isCatalogOpen}
-        onClose={() => setIsCatalogOpen(false)}
-        dialogs={dialogs}
-        globalDiscountPercent={globalDiscountPercent}
-        isGlobalDiscountActive={isGlobalDiscountActive}
-        onConfirm={(txt, obj) => {
-          setFormData(prev => {
-            let nuevoCarritoObj = { ...(prev.carritoObj || {}) };
-            let nuevoCarritoObsequios = { ...(prev.carritoObsequiosObj || {}) };
-            let lineaTexto = txt;
+      {isCatalogOpen && (
+        <Suspense fallback={null}>
+          <ModalCatalogo
+            catalogo={catalogo}
+            stock={stock}
+            isOpen={isCatalogOpen}
+            onClose={() => setIsCatalogOpen(false)}
+            dialogs={dialogs}
+            globalDiscountPercent={globalDiscountPercent}
+            isGlobalDiscountActive={isGlobalDiscountActive}
+            onConfirm={(txt, obj) => {
+              setFormData(prev => {
+                let nuevoCarritoObj = { ...(prev.carritoObj || {}) };
+                let nuevoCarritoObsequios = { ...(prev.carritoObsequiosObj || {}) };
+                let lineaTexto = txt;
 
-            if (modoCatalogo === 'regalo') {
-              nuevoCarritoObsequios = { ...nuevoCarritoObsequios, ...obj };
-              lineaTexto = txt.split('\n').map(line => `${line} (OBSEQUIO)`).join('\n');
-            } else {
-              nuevoCarritoObj = { ...nuevoCarritoObj, ...obj };
-            }
+                if (modoCatalogo === 'regalo') {
+                  nuevoCarritoObsequios = { ...nuevoCarritoObsequios, ...obj };
+                  lineaTexto = txt.split('\n').map(line => `${line} (OBSEQUIO)`).join('\n');
+                } else {
+                  nuevoCarritoObj = { ...nuevoCarritoObj, ...obj };
+                }
 
-            return {
-              ...prev,
-              productos: prev.productos ? `${prev.productos}\n${lineaTexto}` : lineaTexto,
-              carritoObj: nuevoCarritoObj,
-              carritoObsequiosObj: nuevoCarritoObsequios,
-              moneda: ['ZELLE', 'BINANCE', 'VES', 'USD'].includes(prev.moneda) ? prev.moneda : 'USD'
-            };
-          });
-          setIsCatalogOpen(false);
-        }}
-      />
+                return {
+                  ...prev,
+                  productos: prev.productos ? `${prev.productos}\n${lineaTexto}` : lineaTexto,
+                  carritoObj: nuevoCarritoObj,
+                  carritoObsequiosObj: nuevoCarritoObsequios,
+                  moneda: ['ZELLE', 'BINANCE', 'VES', 'USD'].includes(prev.moneda) ? prev.moneda : 'USD'
+                };
+              });
+              setIsCatalogOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
